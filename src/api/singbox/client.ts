@@ -11,9 +11,11 @@ import {
   type Interceptor,
 } from '@connectrpc/connect'
 import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { getSingboxLanguage } from './language'
 
-const authInterceptor = (secret: string): Interceptor => {
+const headersInterceptor = (secret: string): Interceptor => {
   return (next) => (request) => {
+    request.header.set('Accept-Language', getSingboxLanguage())
     if (secret) request.header.set('Authorization', `Bearer ${secret}`)
     return next(request)
   }
@@ -27,7 +29,7 @@ export class SingboxClient {
       StartedService,
       createGrpcWebTransport({
         baseUrl,
-        interceptors: secret ? [authInterceptor(secret)] : [],
+        interceptors: [headersInterceptor(secret)],
       }),
     )
   }
@@ -73,7 +75,7 @@ export const probeSingboxChannel = async (
     StartedService,
     createGrpcWebTransport({
       baseUrl,
-      interceptors: secret ? [authInterceptor(secret)] : [],
+      interceptors: [headersInterceptor(secret)],
     }),
   )
   const controller = new AbortController()

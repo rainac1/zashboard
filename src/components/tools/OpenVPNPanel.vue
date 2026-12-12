@@ -103,12 +103,29 @@
         class="flex flex-col items-center gap-3"
       >
         <QRCodeView :value="qrUrl" />
-        <a
-          :href="qrUrl"
-          target="_blank"
-          class="link link-primary text-xs break-all"
-          >{{ qrUrl }}</a
-        >
+        <div class="flex w-full items-center justify-center gap-2">
+          <a
+            v-if="isHttpUrl(qrUrl)"
+            :href="qrUrl"
+            target="_blank"
+            rel="noreferrer"
+            class="link link-primary text-xs break-all"
+            >{{ qrUrl }}</a
+          >
+          <span
+            v-else
+            class="text-base-content/70 text-xs break-all"
+            >{{ qrUrl }}</span
+          >
+          <button
+            class="btn btn-ghost btn-xs btn-circle shrink-0"
+            :title="$t('copy')"
+            :aria-label="$t('copy')"
+            @click="copyQrUrl(qrUrl)"
+          >
+            <DocumentDuplicateIcon class="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </DialogWrapper>
   </div>
@@ -124,14 +141,24 @@ import {
   type OpenVPNEndpointStatus,
   type OpenVPNTunnelInfo,
 } from '@/gen/daemon/started_service_pb'
+import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import { fromNow } from '@/helper/utils'
-import { QrCodeIcon } from '@heroicons/vue/24/outline'
+import { DocumentDuplicateIcon, QrCodeIcon } from '@heroicons/vue/24/outline'
+import { useClipboard, useNow } from '@vueuse/core'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 defineProps<{ endpoints: OpenVPNEndpointStatus[] }>()
 
 const { t } = useI18n()
+const { copy } = useClipboard()
+const now = useNow({ interval: 30_000 })
+
+const copyQrUrl = (url: string) => {
+  copy(url)
+  showNotification({ content: 'copySuccess', type: 'alert-success', timeout: 2000 })
+}
 
 const statePill = (state: string): string => {
   switch (state) {
@@ -162,6 +189,7 @@ const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url)
 const tunnelLines = (
   info: OpenVPNTunnelInfo,
 ): { label: string; value: string; mono?: boolean }[] => {
+  void now.value
   const lines: { label: string; value: string; mono?: boolean }[] = []
   const push = (label: string, value: string, mono = false) => {
     if (value) lines.push({ label, value, mono })
@@ -180,7 +208,11 @@ const tunnelLines = (
 }
 
 const cancelChallenge = (endpointTag: string, challengeID: string) => {
-  getSingboxClient()?.client.cancelOpenVPNChallenge({ endpointTag, challengeID })
+  getSingboxClient()
+    ?.client.cancelOpenVPNChallenge({ endpointTag, challengeID })
+    .catch((error: unknown) => {
+      showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
+    })
 }
 
 // --- QR dialog ---

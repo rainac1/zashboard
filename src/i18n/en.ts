@@ -45,6 +45,8 @@ const en = {
   exitNode: 'Exit node',
   ping: 'Ping',
   logout: 'Logout',
+  reauthenticate: 'Reauthenticate',
+  tailscaleLogoutConfirm: 'Log out from this Tailscale network?',
   online: 'Online',
   offline: 'Offline',
   peers: 'Peers',
@@ -53,9 +55,12 @@ const en = {
   thisDevice: 'This device',
   networkLabel: 'Network',
   expired: 'Expired',
+  expiresAt: 'Expires {time}',
   connectViaSSH: 'Connect via SSH',
   disabledLabel: 'Disabled',
   directConnection: 'Direct connection',
+  peerRelayConnection: 'Peer relay connection',
+  peerRelay: 'Peer relay',
   derpRelayed: 'DERP-relayed connection',
   sharedIn: 'Shared in',
   addresses: 'Addresses',
@@ -75,6 +80,10 @@ const en = {
   sshConfiguration: 'SSH Configuration',
   terminalType: 'Terminal type',
   rememberSSHOptions: 'Remember SSH options',
+  rememberSSHHintDirect:
+    "If enabled, Connect will open the session directly without asking again. This also applies to the shortcut button on this peer's entry in the peer list.",
+  rememberSSHHintMenu:
+    'This peer will also appear in the New Session menu when connected to other peers via SSH.',
   editSSHConfiguration: 'Edit SSH Configuration',
   connected: 'Connected',
   notConnected: 'Not connected',
@@ -99,6 +108,7 @@ const en = {
   fontFamily: 'Font Family',
   fontSize: 'Font Size',
   defaultFont: 'Default',
+  terminalAlwaysShowSymbolBar: 'Always show symbol bar',
 
   // Taildrop
   taildropSendFiles: 'Send files',
@@ -149,10 +159,20 @@ const en = {
   usbipDeviceClass: 'Device class',
   usbipDefinedAtInterface: 'Defined at interface level',
   usbipConfigurations: 'Configurations',
+  usbipConfigurationsActive: '{n} (active #{active})',
   usbipInterfaceN: 'Interface {n}',
+  usbipStopSharingTitle: 'Stop sharing devices?',
+  usbipStopSharingMessage:
+    "Leaving this screen stops sharing the USB devices you're providing.",
+  leave: 'Leave',
 
-  // OpenVPN
+  // OpenVPN & OpenConnect
   openvpn: 'OpenVPN',
+  openconnect: 'OpenConnect',
+  ocFlavor: 'Flavor',
+  ocTransport: 'Transport',
+  ocContinue: 'Continue',
+  openconnectBrowserSSORequiresDesktop: 'Browser SSO requires the native desktop application',
   ovpnAuthentication: 'Authentication',
   ovpnServer: 'Server',
   ovpnNetwork: 'Network',

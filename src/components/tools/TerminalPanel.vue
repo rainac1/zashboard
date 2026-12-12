@@ -87,7 +87,6 @@
 </template>
 
 <script setup lang="ts">
-import { getSingboxClient, runStream, serverStream, type StreamHandle } from '@/assembly/tools'
 import TerminalSession from '@/components/tools/TerminalSession.vue'
 import TerminalSettingsDialog from '@/components/tools/TerminalSettingsDialog.vue'
 import {
@@ -102,14 +101,14 @@ import {
   type SSHSessionOptions,
 } from '@/composables/tailscaleSSH'
 import { useViewportHeight } from '@/composables/useViewportHeight'
-import { StartedService, type TailscaleEndpointStatus } from '@/gen/daemon/started_service_pb'
+import type { TailscaleEndpointStatus } from '@/gen/daemon/started_service_pb'
 import {
   Cog6ToothIcon,
   DocumentDuplicateIcon,
   PlusIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 interface ManagedSession {
   id: number
@@ -121,6 +120,7 @@ interface ManagedSession {
 const props = defineProps<{
   // The session to open; bumping `seq` adds another tab to the same terminal.
   launch: SSHSessionOptions & { seq: number }
+  endpoints: TailscaleEndpointStatus[]
 }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -164,11 +164,8 @@ const duplicateSession = () => {
 }
 
 // --- Remembered peers for the "New Session" menu ---
-const endpoints = ref<TailscaleEndpointStatus[]>([])
-let statusHandle: StreamHandle | null = null
-
 const currentEndpoint = computed(() =>
-  endpoints.value.find((e) => e.endpointTag === active.value?.options.endpointTag),
+  props.endpoints.find((e) => e.endpointTag === active.value?.options.endpointTag),
 )
 
 const rememberedPeers = computed(() => {
@@ -198,12 +195,6 @@ const openRememberedPeer = (stableID: string) => {
 // Adding the initial session, and any later launches from the Tailscale tab.
 onMounted(() => {
   addSession(props.launch)
-  if (getSingboxClient()) {
-    statusHandle = runStream(
-      (signal) => serverStream(StartedService.method.subscribeTailscaleStatus, {}, signal),
-      (msg) => (endpoints.value = msg.endpoints),
-    )
-  }
 })
 
 watch(
@@ -218,6 +209,4 @@ watch(
     if (len === 0) emit('close')
   },
 )
-
-onBeforeUnmount(() => statusHandle?.close())
 </script>

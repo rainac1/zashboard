@@ -47,6 +47,8 @@ const ru: LANG_MESSAGE = {
   exitNode: 'Выходной узел',
   ping: 'Ping',
   logout: 'Выйти',
+  reauthenticate: 'Повторить авторизацию',
+  tailscaleLogoutConfirm: 'Выйти из этой сети Tailscale?',
   online: 'В сети',
   offline: 'Не в сети',
   peers: 'Узлы',
@@ -55,9 +57,12 @@ const ru: LANG_MESSAGE = {
   thisDevice: 'Это устройство',
   networkLabel: 'Сеть',
   expired: 'Истёк',
+  expiresAt: 'Истекает {time}',
   connectViaSSH: 'Подключиться по SSH',
   disabledLabel: 'Отключено',
   directConnection: 'Прямое соединение',
+  peerRelayConnection: 'Соединение через ретранслятор узла',
+  peerRelay: 'Ретранслятор узла',
   derpRelayed: 'Соединение через DERP',
   sharedIn: 'Совместный доступ',
   addresses: 'Адреса',
@@ -77,6 +82,10 @@ const ru: LANG_MESSAGE = {
   sshConfiguration: 'Настройка SSH',
   terminalType: 'Тип терминала',
   rememberSSHOptions: 'Запомнить параметры SSH',
+  rememberSSHHintDirect:
+    'Если включено, подключение будет открывать сессию сразу без повторного запроса. Это также относится к быстрой кнопке в списке узлов.',
+  rememberSSHHintMenu:
+    'Этот узел также появится в меню «Новая сессия» при подключении к другим узлам по SSH.',
   editSSHConfiguration: 'Изменить настройку SSH',
   connected: 'Подключено',
   notConnected: 'Не подключено',
@@ -101,6 +110,7 @@ const ru: LANG_MESSAGE = {
   fontFamily: 'Шрифт',
   fontSize: 'Размер шрифта',
   defaultFont: 'По умолчанию',
+  terminalAlwaysShowSymbolBar: 'Всегда показывать панель символов',
 
   // Taildrop
   taildropSendFiles: 'Отправить файлы',
@@ -151,10 +161,20 @@ const ru: LANG_MESSAGE = {
   usbipDeviceClass: 'Класс устройства',
   usbipDefinedAtInterface: 'Определяется на уровне интерфейса',
   usbipConfigurations: 'Конфигурации',
+  usbipConfigurationsActive: '{n} (активна #{active})',
   usbipInterfaceN: 'Интерфейс {n}',
+  usbipStopSharingTitle: 'Остановить общий доступ к устройствам?',
+  usbipStopSharingMessage:
+    'При выходе с этого экрана общий доступ к предоставляемым вами USB-устройствам будет остановлен.',
+  leave: 'Выйти',
 
-  // OpenVPN
+  // OpenVPN & OpenConnect
   openvpn: 'OpenVPN',
+  openconnect: 'OpenConnect',
+  ocFlavor: 'Тип',
+  ocTransport: 'Транспорт',
+  ocContinue: 'Продолжить',
+  openconnectBrowserSSORequiresDesktop: 'Для входа через браузер SSO требуется настольное приложение',
   ovpnAuthentication: 'Аутентификация',
   ovpnServer: 'Сервер',
   ovpnNetwork: 'Сеть',

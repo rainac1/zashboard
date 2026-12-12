@@ -46,10 +46,12 @@
 </template>
 
 <script setup lang="ts">
-import DialogWrapper from '@/components/common/DialogWrapper.vue'
 import { getSingboxClient } from '@/assembly/tools'
+import DialogWrapper from '@/components/common/DialogWrapper.vue'
 import { peerDisplayName } from '@/composables/tailscaleSSH'
 import type { TailscaleEndpointStatus, TailscalePeer } from '@/gen/daemon/started_service_pb'
+import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import { CheckIcon } from '@heroicons/vue/24/outline'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 
@@ -81,10 +83,14 @@ watch(isOpen, async (open) => {
 })
 
 const select = (stableID: string) => {
-  getSingboxClient()?.client.setTailscaleExitNode({
-    endpointTag: props.endpoint.endpointTag,
-    stableID,
-  })
+  getSingboxClient()
+    ?.client.setTailscaleExitNode({
+      endpointTag: props.endpoint.endpointTag,
+      stableID,
+    })
+    .catch((error: unknown) => {
+      showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
+    })
   isOpen.value = false
 }
 </script>

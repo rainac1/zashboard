@@ -1,5 +1,6 @@
 import type { DescMessage, MessageInitShape, MessageShape } from '@bufbuild/protobuf'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { getSingboxLanguage } from './language'
 
 // Bidirectional gRPC streaming over the improbable-eng/grpc-web
 // "grpc-websockets" subprotocol that the sing-box API service accepts.
@@ -15,6 +16,7 @@ export interface GrpcStatus {
 export interface WebSocketStreamOptions<Req extends DescMessage, Res extends DescMessage> {
   baseUrl: string
   secret: string
+  language?: string
   service: string
   method: string
   requestSchema: Req
@@ -26,7 +28,7 @@ export interface WebSocketStreamOptions<Req extends DescMessage, Res extends Des
 const FINISH_SEND = new Uint8Array([1]) as Uint8Array<ArrayBuffer>
 
 export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessage> {
-  private socket: WebSocket
+  private socket: WebSocket | null = null
   private buffer = new Uint8Array(0)
   private pendingSends: Uint8Array<ArrayBuffer>[] = []
   private opened = false
@@ -36,29 +38,37 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
 
   constructor(private options: WebSocketStreamOptions<Req, Res>) {
     const baseUrl = options.baseUrl.replace(/^http/, 'ws')
-    this.socket = new WebSocket(`${baseUrl}/${options.service}/${options.method}`, [
-      'grpc-websockets',
-    ])
-    this.socket.binaryType = 'arraybuffer'
-    this.socket.onopen = () => {
-      let headers = 'content-type: application/grpc-web+proto\r\nx-grpc-web: 1\r\n'
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(`${baseUrl}/${options.service}/${options.method}`, [
+        'grpc-websockets',
+      ])
+    } catch (error) {
+      queueMicrotask(() => this.end(null, String(error)))
+      return
+    }
+    this.socket = socket
+    socket.binaryType = 'arraybuffer'
+    socket.onopen = () => {
+      const lang = options.language ?? getSingboxLanguage()
+      let headers = `content-type: application/grpc-web+proto\r\nx-grpc-web: 1\r\naccept-language: ${lang}\r\n`
       if (options.secret) {
         headers += `authorization: Bearer ${options.secret}\r\n`
       }
-      this.socket.send(new TextEncoder().encode(headers))
+      socket.send(new TextEncoder().encode(headers))
       this.opened = true
       for (const pending of this.pendingSends) {
-        this.socket.send(pending)
+        socket.send(pending)
       }
       this.pendingSends = []
     }
-    this.socket.onmessage = (event) => {
+    socket.onmessage = (event) => {
       this.receive(new Uint8Array(event.data as ArrayBuffer))
     }
-    this.socket.onerror = () => {
+    socket.onerror = () => {
       this.end(null, 'websocket connection failed')
     }
-    this.socket.onclose = (event) => {
+    socket.onclose = (event) => {
       if (this.status) {
         this.end(this.status)
       } else {
@@ -68,6 +78,9 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
   }
 
   send(message: MessageInitShape<Req>) {
+    if (this.ended || this.socket === null) {
+      return
+    }
     const data = toBinary(this.options.requestSchema, create(this.options.requestSchema, message))
     const frame = new Uint8Array(6 + data.length)
     // frame[0]: websocket payload marker (0 = data); frame[1..5]: gRPC frame
@@ -86,10 +99,13 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
 
   close() {
     this.ended = true
-    this.socket.close()
+    this.socket?.close()
   }
 
   private enqueue(frame: Uint8Array<ArrayBuffer>) {
+    if (this.ended || this.socket === null) {
+      return
+    }
     if (this.opened) {
       if (this.socket.readyState === WebSocket.OPEN) {
         this.socket.send(frame)
@@ -104,7 +120,7 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
       return
     }
     this.ended = true
-    this.socket.close()
+    this.socket?.close()
     this.options.onEnd(status, error)
   }
 

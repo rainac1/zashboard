@@ -229,7 +229,14 @@
           <DataLine
             v-if="detail.descriptor.numConfigurations > 0"
             :label="$t('usbipConfigurations')"
-            :value="String(detail.descriptor.numConfigurations)"
+            :value="
+              detail.descriptor.configurationValue > 0
+                ? $t('usbipConfigurationsActive', {
+                    n: detail.descriptor.numConfigurations,
+                    active: detail.descriptor.configurationValue,
+                  })
+                : String(detail.descriptor.numConfigurations)
+            "
             mono
           />
           <DataLine
@@ -267,6 +274,7 @@ import {
   type USBIPServerStatus,
 } from '@/gen/daemon/started_service_pb'
 import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import { bcdToVersion, usbClassTriplet, usbSpeedLabel } from '@/helper/usbInfo'
 import { formatVidPid } from '@/helper/webusb'
 import {
@@ -423,8 +431,7 @@ const closeMenu = () => {
 }
 
 const handleError = (error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error)
-  showNotification({ content: message, type: 'alert-error' })
+  showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
 }
 
 const pick = (entry: PermittedDevice) => {
@@ -437,11 +444,16 @@ const pickOther = () => {
   provider.connectNew().catch(handleError)
 }
 
-// --- Device detail dialog ---
-const detail = ref<DeviceRow>()
+// --- Device detail dialog (keyed so open dialog reflects live stream updates) ---
+const detailKey = ref<string | null>(null)
 const detailOpen = ref(false)
+const detail = computed(() =>
+  detailKey.value
+    ? rows.value.find((row) => row.key === detailKey.value && row.descriptor)
+    : undefined,
+)
 const openDetail = (row: DeviceRow) => {
-  detail.value = row
+  detailKey.value = row.key
   detailOpen.value = true
 }
 

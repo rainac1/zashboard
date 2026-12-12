@@ -86,10 +86,16 @@
                 :value="downloads[file.name]!.transferred / downloads[file.name]!.size"
               />
             </button>
-            <span
-              v-if="downloads[file.name]"
-              class="loading loading-spinner loading-xs shrink-0"
-            ></span>
+            <template v-if="downloads[file.name]">
+              <span class="loading loading-spinner loading-xs shrink-0"></span>
+              <button
+                class="text-base-content/40 hover:text-error shrink-0 transition-colors"
+                :title="$t('cancel')"
+                @click="cancelDownload(file.name)"
+              >
+                <XMarkIcon class="h-5 w-5" />
+              </button>
+            </template>
             <button
               v-else
               class="text-base-content/40 hover:text-primary shrink-0 transition-colors"
@@ -110,7 +116,13 @@
       </section>
 
       <div
-        v-if="isEmpty"
+        v-if="!inboxLoaded && sessions.length === 0"
+        class="flex justify-center py-8"
+      >
+        <span class="loading loading-spinner loading-md" />
+      </div>
+      <div
+        v-else-if="isEmpty"
         class="text-base-content/50 py-8 text-center"
       >
         {{ $t('taildropEmpty') }}
@@ -130,24 +142,33 @@ import {
   type TailscaleEndpointStatus,
 } from '@/gen/daemon/started_service_pb'
 import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import { fromNow, prettyBytesHelper } from '@/helper/utils'
 import { ArrowDownTrayIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import { useNow } from '@vueuse/core'
 import { computed, defineComponent, h, onBeforeUnmount, ref, watch, type PropType } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+const OBJECT_URL_LIFETIME = 60_000
 
 const props = defineProps<{ endpoint: TailscaleEndpointStatus }>()
 const isOpen = defineModel<boolean>()
 
 const { t } = useI18n()
+const now = useNow({ interval: 30_000 })
 
 const endpointTag = computed(() => props.endpoint.endpointTag)
 const sessions = computed(() => taildropSendSessions(endpointTag.value))
 
 const inboxFiles = ref<TaildropFile[]>([])
 const receiving = ref<TaildropReceivingFile[]>([])
+const inboxLoaded = ref(false)
 const isEmpty = computed(
   () =>
-    sessions.value.length === 0 && inboxFiles.value.length === 0 && receiving.value.length === 0,
+    inboxLoaded.value &&
+    sessions.value.length === 0 &&
+    inboxFiles.value.length === 0 &&
+    receiving.value.length === 0,
 )
 
 const ProgressBar = defineComponent({
@@ -174,12 +195,13 @@ const TransferRow = defineComponent({
   },
   setup: (rowProps) => () => {
     const done = rowProps.finished && rowProps.transferred >= rowProps.size
-    const meta = [
-      done
-        ? prettyBytesHelper(rowProps.size)
-        : `${prettyBytesHelper(rowProps.transferred)} / ${prettyBytesHelper(rowProps.size)}`,
-      rowProps.peer,
-    ].filter(Boolean)
+    const sizeText =
+      rowProps.size < 0
+        ? prettyBytesHelper(rowProps.transferred)
+        : done
+          ? prettyBytesHelper(rowProps.size)
+          : `${prettyBytesHelper(rowProps.transferred)} / ${prettyBytesHelper(rowProps.size)}`
+    const meta = [sizeText, rowProps.peer].filter(Boolean)
     return h('div', { class: 'flex min-h-14 items-center gap-3 px-4 py-2' }, [
       h('div', { class: 'flex min-w-0 flex-1 flex-col gap-0.5' }, [
         h('span', { class: 'truncate' }, rowProps.name),
@@ -209,14 +231,16 @@ const TransferRow = defineComponent({
   },
 })
 
-const inboxMeta = (file: TaildropFile) =>
-  [
+const inboxMeta = (file: TaildropFile) => {
+  void now.value
+  return [
     prettyBytesHelper(Number(file.size)),
     file.senderName ? t('taildropFrom', { name: file.senderName }) : '',
     file.modifiedAt > 0n ? fromNow(Number(file.modifiedAt) * 1000) : '',
   ]
     .filter(Boolean)
     .join(' · ')
+}
 
 // --- 收件箱订阅:仅在弹层打开期间保持 ---
 let inboxHandle: { close: () => void } | null = null
@@ -232,6 +256,7 @@ watch(
     stopInbox()
     inboxFiles.value = []
     receiving.value = []
+    inboxLoaded.value = false
     if (!open || !getSingboxClient()) return
 
     inboxHandle = runStream(
@@ -240,6 +265,7 @@ watch(
       (message) => {
         inboxFiles.value = message.files
         receiving.value = message.receiving
+        inboxLoaded.value = true
       },
     )
     // 打开即视为已读:未读数只用来在 Tailscale 面板上提醒有新文件。
@@ -254,7 +280,7 @@ onBeforeUnmount(() => {
 })
 
 const reportError = (error: unknown) =>
-  showNotification({ content: String(error), type: 'alert-error' })
+  showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
 
 const deleteFile = (name: string) => {
   getSingboxClient()
@@ -334,12 +360,16 @@ const download = async (file: TaildropFile) => {
   }
 }
 
+const cancelDownload = (name: string) => {
+  downloadControllers[name]?.abort()
+}
+
 const saveBlob = (name: string, content: Blob) => {
   const url = URL.createObjectURL(content)
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = name
   anchor.click()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME)
 }
 </script>

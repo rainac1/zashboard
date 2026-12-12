@@ -31,6 +31,10 @@
           />
         </label>
       </div>
+      <div class="text-base-content/50 flex flex-col gap-1 px-1 text-xs">
+        <p>{{ $t('rememberSSHHintDirect') }}</p>
+        <p>{{ $t('rememberSSHHintMenu') }}</p>
+      </div>
       <div class="flex justify-end gap-2 pt-1">
         <button
           class="btn btn-sm rounded-lg"

@@ -1,5 +1,15 @@
 <template>
+  <div
+    v-if="phase === 'submitted'"
+    class="text-base-content/60 flex items-center gap-2 py-2 text-sm"
+    role="status"
+  >
+    <span class="loading loading-spinner loading-xs" />
+    {{ $t('ovpnVerifying') }}
+  </div>
+
   <form
+    v-else
     class="flex flex-col gap-3"
     @submit.prevent="submit"
   >
@@ -22,6 +32,7 @@
       <label class="flex flex-col gap-1">
         <span class="text-base-content/60 text-xs">{{ $t('ovpnUsername') }}</span>
         <input
+          ref="usernameEl"
           v-model="username"
           class="input input-sm input-bordered w-full"
           autocomplete="off"
@@ -31,6 +42,7 @@
       <label class="flex flex-col gap-1">
         <span class="text-base-content/60 text-xs">{{ $t('ovpnPassword') }}</span>
         <input
+          ref="passwordEl"
           v-model="password"
           class="input input-sm input-bordered w-full"
           type="password"
@@ -61,6 +73,7 @@
         challenge.secretMessage || $t('ovpnResponse')
       }}</span>
       <input
+        ref="secretEl"
         v-model="secret"
         class="input input-sm input-bordered w-full"
         :type="challenge.echo ? 'text' : 'password'"
@@ -89,13 +102,6 @@
       >
         {{ $t('ovpnCancel') }}
       </button>
-      <span
-        v-if="phase === 'submitted'"
-        class="text-base-content/50 flex items-center gap-1 text-xs"
-      >
-        <span class="loading loading-spinner loading-xs" />
-        {{ $t('ovpnVerifying') }}
-      </span>
     </div>
   </form>
 </template>
@@ -104,8 +110,9 @@
 import { getSingboxClient } from '@/assembly/tools'
 import type { OpenVPNChallenge } from '@/gen/daemon/started_service_pb'
 import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import { useNow } from '@vueuse/core'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 const props = defineProps<{
   endpointTag: string
@@ -113,11 +120,24 @@ const props = defineProps<{
 }>()
 
 const now = useNow({ interval: 1000 })
+const usernameEl = useTemplateRef<HTMLInputElement>('usernameEl')
+const passwordEl = useTemplateRef<HTMLInputElement>('passwordEl')
+const secretEl = useTemplateRef<HTMLInputElement>('secretEl')
 
 const username = ref(props.challenge.username)
 const password = ref('')
 const secret = ref('')
 const phase = ref<'idle' | 'submitting' | 'submitted'>('idle')
+
+onMounted(async () => {
+  await nextTick()
+  if (props.challenge.kind === 'credentials') {
+    if (username.value) passwordEl.value?.focus()
+    else usernameEl.value?.focus()
+  } else if (props.challenge.kind === 'secret') {
+    secretEl.value?.focus()
+  }
+})
 
 const deadlineMs = computed(() => Number(props.challenge.deadline) * 1000)
 const remainingSeconds = computed(() =>
@@ -161,16 +181,23 @@ const submit = () => {
     .catch((error: unknown) => {
       phase.value = 'idle'
       showNotification({
-        content: error instanceof Error ? error.message : String(error),
+        content: getRequestErrorMessage(error),
         type: 'alert-error',
       })
     })
 }
 
 const cancel = () => {
-  getSingboxClient()?.client.cancelOpenVPNChallenge({
-    endpointTag: props.endpointTag,
-    challengeID: props.challenge.id,
-  })
+  getSingboxClient()
+    ?.client.cancelOpenVPNChallenge({
+      endpointTag: props.endpointTag,
+      challengeID: props.challenge.id,
+    })
+    .catch((error: unknown) => {
+      showNotification({
+        content: getRequestErrorMessage(error),
+        type: 'alert-error',
+      })
+    })
 }
 </script>

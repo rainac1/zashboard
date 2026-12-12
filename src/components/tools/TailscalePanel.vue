@@ -18,9 +18,9 @@
           </span>
         </span>
         <button
-          v-if="!endpoint.keyAuth"
+          v-if="endpoint.backendState === 'Running' && !endpoint.keyAuth"
           class="text-error/90 hover:text-error flex items-center gap-1 text-xs tracking-normal"
-          @click="logout(endpoint.endpointTag)"
+          @click="requestLogout(endpoint.endpointTag)"
         >
           <ArrowRightOnRectangleIcon class="h-4 w-4" />
           {{ $t('logout') }}
@@ -30,7 +30,7 @@
       <!-- Status group -->
       <div class="settings-grid">
         <button
-          v-if="endpoint.self"
+          v-if="endpoint.backendState === 'Running' && endpoint.self"
           class="setting-item hover:bg-base-content/3 active:bg-base-content/5 w-full text-left transition-colors"
           @click="openPeerDetail(endpoint, endpoint.self, true)"
         >
@@ -58,7 +58,12 @@
         >
           <span class="setting-item-label">Taildrop</span>
           <span
-            v-if="endpoint.unreadFileCount > 0"
+            v-if="hasFailedSend(endpoint)"
+            class="bg-error text-error-content shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
+            >!</span
+          >
+          <span
+            v-else-if="endpoint.unreadFileCount > 0"
             class="bg-primary text-primary-content shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
             >{{ endpoint.unreadFileCount }}</span
           >
@@ -78,10 +83,17 @@
         >
           <span class="setting-item-label shrink-0">{{ $t('authURL') }}</span>
           <a
+            v-if="isHttpUrl(endpoint.authURL)"
             :href="endpoint.authURL"
             target="_blank"
+            rel="noreferrer"
             class="link link-primary truncate text-sm"
             >{{ endpoint.authURL }}</a
+          >
+          <span
+            v-else
+            class="text-base-content/60 truncate text-sm"
+            >{{ endpoint.authURL }}</span
           >
           <button
             class="text-base-content/40 hover:text-base-content/70 shrink-0 transition-colors"
@@ -91,75 +103,95 @@
             <QrCodeIcon class="h-5 w-5" />
           </button>
         </div>
+        <button
+          v-if="canReauthenticateInStatus(endpoint)"
+          class="setting-item hover:bg-base-content/3 active:bg-base-content/5 w-full text-left transition-colors"
+          @click="reauthenticate(endpoint.endpointTag)"
+        >
+          <span class="setting-item-label flex items-center gap-2">
+            <KeyIcon class="text-primary h-4 w-4 shrink-0" />
+            {{ $t('reauthenticate') }}
+          </span>
+          <ChevronRightIcon class="text-base-content/25 h-4 w-4 shrink-0" />
+        </button>
       </div>
 
       <!-- Peers grouped by user -->
-      <template
-        v-for="group in groupsOf(endpoint)"
-        :key="group.userID.toString()"
-      >
-        <div class="settings-section-label">
-          {{ group.displayName || group.loginName || $t('peers') }}
-        </div>
-        <div class="settings-grid">
-          <div
-            v-for="peer in group.peers"
-            :key="peer.stableID"
-            class="setting-item"
-            :class="dropTarget === peer.stableID && 'bg-primary/10'"
-            @dragover="onPeerDragOver($event, endpoint, peer)"
-            @dragleave="onPeerDragLeave($event, peer)"
-            @drop="onPeerDrop($event, endpoint, peer)"
-          >
-            <button
-              class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-              @click="openPeerDetail(endpoint, peer, false)"
-            >
-              <span
-                class="inline-block h-2 w-2 shrink-0 rounded-full"
-                :class="peer.online ? 'bg-success' : 'bg-base-content/20'"
-              ></span>
-              <span class="truncate text-sm">{{ peerDisplayName(peer) }}</span>
-              <span class="text-base-content/40 truncate text-xs">{{ peer.tailscaleIPs[0] }}</span>
-            </button>
-            <span
-              v-if="peer.exitNode || peer.exitNodeOption"
-              class="shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
-              :class="peer.exitNode ? 'bg-primary/15 text-primary' : 'bg-info/15 text-info'"
-              >{{ $t('exitNode') }}</span
-            >
-            <span
-              v-if="peer.shareeNode"
-              class="bg-base-content/8 text-base-content/60 shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
-              >{{ $t('sharedIn') }}</span
-            >
-            <span
-              v-if="peer.expired"
-              class="bg-error/15 text-error shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
-              >{{ $t('expired') }}</span
-            >
-            <button
-              v-if="canSendFiles(endpoint, peer)"
-              class="text-primary hover:bg-primary/10 shrink-0 rounded-md p-1 transition-colors"
-              :title="$t('taildropSendFiles')"
-              @click="pickFiles(endpoint, peer)"
-            >
-              <PaperAirplaneIcon class="h-4 w-4" />
-            </button>
-            <button
-              v-if="peerSSHAvailable(peer)"
-              class="text-primary hover:bg-primary/10 shrink-0 rounded-md p-1 transition-colors"
-              :title="$t('connectViaSSH')"
-              @click="connectSSH(endpoint, peer)"
-            >
-              <CommandLineIcon class="h-4 w-4" />
-            </button>
-            <ChevronRightIcon
-              class="text-base-content/25 h-4 w-4 shrink-0 cursor-pointer"
-              @click="openPeerDetail(endpoint, peer, false)"
-            />
+      <template v-if="endpoint.backendState === 'Running'">
+        <template
+          v-for="group in groupsOf(endpoint)"
+          :key="group.userID.toString()"
+        >
+          <div class="settings-section-label">
+            {{ group.displayName || group.loginName || $t('peers') }}
           </div>
-        </div>
+          <div class="settings-grid">
+            <div
+              v-for="peer in group.peers"
+              :key="peer.stableID"
+              class="setting-item"
+              :class="dropTarget === peer.stableID && 'bg-primary/10'"
+              @dragover="onPeerDragOver($event, endpoint, peer)"
+              @dragleave="onPeerDragLeave($event, peer)"
+              @drop="onPeerDrop($event, endpoint, peer)"
+            >
+              <button
+                class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                @click="openPeerDetail(endpoint, peer, false)"
+              >
+                <span
+                  class="inline-block h-2 w-2 shrink-0 rounded-full"
+                  :class="peer.online ? 'bg-success' : 'bg-base-content/20'"
+                ></span>
+                <span class="truncate text-sm">{{ peerDisplayName(peer) }}</span>
+                <span class="text-base-content/40 truncate text-xs">{{
+                  peer.tailscaleIPs[0]
+                }}</span>
+              </button>
+              <span
+                v-if="peer.exitNode || peer.exitNodeOption"
+                class="shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
+                :class="peer.exitNode ? 'bg-primary/15 text-primary' : 'bg-info/15 text-info'"
+                >{{ $t('exitNode') }}</span
+              >
+              <span
+                v-if="peer.shareeNode"
+                class="bg-base-content/8 text-base-content/60 shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
+                >{{ $t('sharedIn') }}</span
+              >
+              <span
+                v-if="peer.expired"
+                class="bg-error/15 text-error shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
+                >{{ $t('expired') }}</span
+              >
+              <span
+                v-else-if="isExpiringSoon(peer)"
+                class="bg-warning/15 text-warning shrink-0 rounded-full px-2 py-0.5 text-[0.65rem]"
+                >{{ $t('expiresAt', { time: formatKeyExpiry(peer) }) }}</span
+              >
+              <button
+                v-if="canSendFiles(endpoint, peer)"
+                class="text-primary hover:bg-primary/10 shrink-0 rounded-md p-1 transition-colors"
+                :title="$t('taildropSendFiles')"
+                @click="pickFiles(endpoint, peer)"
+              >
+                <PaperAirplaneIcon class="h-4 w-4" />
+              </button>
+              <button
+                v-if="peerSSHAvailable(peer)"
+                class="text-primary hover:bg-primary/10 shrink-0 rounded-md p-1 transition-colors"
+                :title="$t('connectViaSSH')"
+                @click="connectSSH(endpoint, peer)"
+              >
+                <CommandLineIcon class="h-4 w-4" />
+              </button>
+              <ChevronRightIcon
+                class="text-base-content/25 h-4 w-4 shrink-0 cursor-pointer"
+                @click="openPeerDetail(endpoint, peer, false)"
+              />
+            </div>
+          </div>
+        </template>
       </template>
     </template>
 
@@ -205,16 +237,55 @@
       :title="$t('authURL')"
     >
       <div
-        v-if="authQR"
+        v-if="authQR && authQR.authURL"
         class="flex flex-col items-center gap-3"
       >
         <QRCodeView :value="authQR.authURL" />
-        <a
-          :href="authQR.authURL"
-          target="_blank"
-          class="link link-primary text-xs break-all"
-          >{{ authQR.authURL }}</a
-        >
+        <div class="flex w-full items-center justify-center gap-2">
+          <a
+            v-if="isHttpUrl(authQR.authURL)"
+            :href="authQR.authURL"
+            target="_blank"
+            rel="noreferrer"
+            class="link link-primary text-xs break-all"
+            >{{ authQR.authURL }}</a
+          >
+          <span
+            v-else
+            class="text-base-content/70 text-xs break-all"
+            >{{ authQR.authURL }}</span
+          >
+          <button
+            class="btn btn-ghost btn-xs btn-circle shrink-0"
+            :title="$t('copy')"
+            :aria-label="$t('copy')"
+            @click="copyAuthUrl(authQR.authURL)"
+          >
+            <DocumentDuplicateIcon class="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </DialogWrapper>
+    <DialogWrapper
+      v-model="logoutConfirmOpen"
+      :title="$t('logout')"
+    >
+      <div class="flex flex-col gap-4">
+        <p class="text-base-content/80 text-sm">{{ $t('tailscaleLogoutConfirm') }}</p>
+        <div class="flex justify-end gap-2">
+          <button
+            class="btn btn-sm rounded-lg"
+            @click="logoutConfirmOpen = false"
+          >
+            {{ $t('cancel') }}
+          </button>
+          <button
+            class="btn btn-error btn-sm rounded-lg"
+            @click="confirmLogout"
+          >
+            {{ $t('logout') }}
+          </button>
+        </div>
       </div>
     </DialogWrapper>
   </div>
@@ -229,7 +300,9 @@ import TaildropDialog from '@/components/tools/TaildropDialog.vue'
 import TailscaleExitNodeDialog from '@/components/tools/TailscaleExitNodeDialog.vue'
 import TailscalePeerDialog from '@/components/tools/TailscalePeerDialog.vue'
 import TailscaleSSHDialog from '@/components/tools/TailscaleSSHDialog.vue'
+import { startTaildropSend, taildropSendSessions } from '@/composables/taildropSend'
 import {
+  allPeers,
   buildSSHSession,
   peerDisplayName,
   peerSSHAvailable,
@@ -242,22 +315,42 @@ import {
   type TailscalePeer,
   type TailscaleUserGroup,
 } from '@/gen/daemon/started_service_pb'
-import { startTaildropSend, taildropSendSessions } from '@/composables/taildropSend'
+import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import {
   ArrowRightOnRectangleIcon,
   ChevronRightIcon,
   CommandLineIcon,
+  DocumentDuplicateIcon,
+  KeyIcon,
   PaperAirplaneIcon,
   QrCodeIcon,
 } from '@heroicons/vue/24/outline'
+import { useClipboard, useNow } from '@vueuse/core'
+import dayjs from 'dayjs'
 import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{ endpoints: TailscaleEndpointStatus[] }>()
+const props = defineProps<{ endpoints: TailscaleEndpointStatus[] }>()
 
 const emit = defineEmits<{ ssh: [session: SSHSessionOptions] }>()
 
 const { t } = useI18n()
+const { copy } = useClipboard()
+const now = useNow({ interval: 30_000 })
+
+const KEY_EXPIRY_SOON_MS = 30 * 86400_000
+
+const reportError = (error: unknown) => {
+  showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
+}
+
+const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url)
+
+const copyAuthUrl = (url: string) => {
+  copy(url)
+  showNotification({ content: 'copySuccess', type: 'alert-success', timeout: 2000 })
+}
 
 const groupsOf = (endpoint: TailscaleEndpointStatus): TailscaleUserGroup[] =>
   endpoint.userGroups.filter((g) => g.peers.length > 0)
@@ -266,6 +359,17 @@ const exitCandidates = (endpoint: TailscaleEndpointStatus): TailscalePeer[] =>
   endpoint.backendState === 'Running'
     ? endpoint.userGroups.flatMap((g) => g.peers).filter((p) => p.exitNodeOption)
     : []
+
+const isExpiringSoon = (peer: TailscalePeer): boolean =>
+  peer.online &&
+  !peer.expired &&
+  peer.keyExpiry > 0n &&
+  Number(peer.keyExpiry) * 1000 - now.value.getTime() < KEY_EXPIRY_SOON_MS
+
+const formatKeyExpiry = (peer: TailscalePeer): string => {
+  void now.value
+  return dayjs(Number(peer.keyExpiry) * 1000).fromNow()
+}
 
 const statePill = (state: string): string => {
   switch (state) {
@@ -281,37 +385,82 @@ const statePill = (state: string): string => {
   }
 }
 
-const logout = (endpointTag: string) => {
-  getSingboxClient()?.client.tailscaleLogout({ endpointTag })
+const reauthenticateSupported = computed(() => can('tailscaleReauthenticate'))
+
+const canReauthenticateInStatus = (endpoint: TailscaleEndpointStatus): boolean =>
+  reauthenticateSupported.value &&
+  endpoint.backendState === 'NeedsLogin' &&
+  endpoint.authURL === '' &&
+  !endpoint.keyAuth
+
+const reauthenticate = (endpointTag: string) => {
+  getSingboxClient()?.client.tailscaleReauthenticate({ endpointTag }).catch(reportError)
 }
 
-// --- Dialog state ---
-const peerDetail = ref<{
-  endpoint: TailscaleEndpointStatus
-  peer: TailscalePeer
+const logoutConfirmTag = ref<string>()
+const logoutConfirmOpen = ref(false)
+const requestLogout = (endpointTag: string) => {
+  logoutConfirmTag.value = endpointTag
+  logoutConfirmOpen.value = true
+}
+const confirmLogout = () => {
+  const endpointTag = logoutConfirmTag.value
+  logoutConfirmOpen.value = false
+  if (endpointTag === undefined) return
+  getSingboxClient()?.client.tailscaleLogout({ endpointTag }).catch(reportError)
+}
+
+const findEndpoint = (tag: string | undefined) =>
+  tag === undefined ? undefined : props.endpoints.find((e) => e.endpointTag === tag)
+
+// --- Dialog state (keyed by identifiers so open dialogs track live stream updates) ---
+const peerDetailTarget = ref<{
+  endpointTag: string
+  peerId: string
   isSelf: boolean
 }>()
 const peerDetailOpen = ref(false)
+const peerDetail = computed(() => {
+  const target = peerDetailTarget.value
+  if (!target) return undefined
+  const endpoint = findEndpoint(target.endpointTag)
+  if (!endpoint) return undefined
+  const peer = target.isSelf
+    ? endpoint.self
+    : allPeers(endpoint).find((p) => p.stableID === target.peerId)
+  if (!peer) return undefined
+  return { endpoint, peer, isSelf: target.isSelf }
+})
 const openPeerDetail = (
   endpoint: TailscaleEndpointStatus,
   peer: TailscalePeer,
   isSelf: boolean,
 ) => {
-  peerDetail.value = { endpoint, peer, isSelf }
+  peerDetailTarget.value = {
+    endpointTag: endpoint.endpointTag,
+    peerId: peer.stableID,
+    isSelf,
+  }
   peerDetailOpen.value = true
 }
 
-const exitPicker = ref<{ endpoint: TailscaleEndpointStatus; candidates: TailscalePeer[] }>()
+const exitPickerTag = ref<string>()
 const exitPickerOpen = ref(false)
+const exitPicker = computed(() => {
+  const endpoint = findEndpoint(exitPickerTag.value)
+  if (!endpoint) return undefined
+  return { endpoint, candidates: exitCandidates(endpoint) }
+})
 const openExitPicker = (endpoint: TailscaleEndpointStatus) => {
-  exitPicker.value = { endpoint, candidates: exitCandidates(endpoint) }
+  exitPickerTag.value = endpoint.endpointTag
   exitPickerOpen.value = true
 }
 
-const authQR = ref<TailscaleEndpointStatus>()
+const authQRTag = ref<string>()
 const authQROpen = ref(false)
+const authQR = computed(() => findEndpoint(authQRTag.value))
 const openAuthQR = (endpoint: TailscaleEndpointStatus) => {
-  authQR.value = endpoint
+  authQRTag.value = endpoint.endpointTag
   authQROpen.value = true
 }
 
@@ -361,9 +510,7 @@ const onPeerDetailEditSSH = () => {
 const onSSHPromptConnect = (username: string, terminalType: string, remember: boolean) => {
   const ctx = sshPrompt.value
   if (!ctx) return
-  if (remember) {
-    saveSSHPrefs(ctx.peer.stableID, { username, terminalType, remember })
-  }
+  saveSSHPrefs(ctx.peer.stableID, { username, terminalType, remember })
   launchSSH(ctx.endpoint, ctx.peer, username, terminalType)
 }
 
@@ -377,6 +524,9 @@ const canSendFiles = (endpoint: TailscaleEndpointStatus, peer: TailscalePeer): b
 
 const sendingCount = (endpoint: TailscaleEndpointStatus) =>
   taildropSendSessions(endpoint.endpointTag).length
+
+const hasFailedSend = (endpoint: TailscaleEndpointStatus) =>
+  taildropSendSessions(endpoint.endpointTag).some((session) => session.error !== '')
 
 // 入口只在有内容可看(收件箱有文件 / 正在收发)或本机具备发送资格时出现。
 const taildropVisible = (endpoint: TailscaleEndpointStatus): boolean =>
@@ -395,10 +545,11 @@ const taildropSummary = (endpoint: TailscaleEndpointStatus): string => {
   return ''
 }
 
-const taildropEndpoint = ref<TailscaleEndpointStatus>()
+const taildropTag = ref<string>()
 const taildropOpen = ref(false)
+const taildropEndpoint = computed(() => findEndpoint(taildropTag.value))
 const openTaildrop = (endpoint: TailscaleEndpointStatus) => {
-  taildropEndpoint.value = endpoint
+  taildropTag.value = endpoint.endpointTag
   taildropOpen.value = true
 }
 

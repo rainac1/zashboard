@@ -23,6 +23,10 @@
           v-else-if="activeTab === TOOLS_TAB_TYPE.openvpn"
           :endpoints="openvpnEndpoints"
         />
+        <OpenConnectPanel
+          v-else-if="activeTab === TOOLS_TAB_TYPE.openconnect"
+          :endpoints="openconnectEndpoints"
+        />
         <TailscalePanel
           v-else
           :endpoints="tailscaleEndpoints"
@@ -40,61 +44,100 @@
     >
       <TerminalPanel
         :launch="sshSession"
+        :endpoints="tailscaleEndpoints"
         @close="sshSession = undefined"
       />
     </div>
+
+    <DialogWrapper
+      v-model="leaveDialogOpen"
+      :title="$t('usbipStopSharingTitle')"
+    >
+      <div class="flex flex-col gap-4">
+        <p class="text-base-content/80 text-sm">{{ $t('usbipStopSharingMessage') }}</p>
+        <div class="flex justify-end gap-2">
+          <button
+            class="btn btn-sm rounded-lg"
+            @click="cancelLeave"
+          >
+            {{ $t('cancel') }}
+          </button>
+          <button
+            class="btn btn-primary btn-sm rounded-lg"
+            @click="confirmLeave"
+          >
+            {{ $t('leave') }}
+          </button>
+        </div>
+      </div>
+    </DialogWrapper>
   </div>
 </template>
 
 <script setup lang="ts">
-import { getSingboxClient, runStream, serverStream } from '@/assembly/tools'
 import { can } from '@/assembly/backend'
+import { getSingboxClient, runStream, serverStream } from '@/assembly/tools'
 import CtrlsBar from '@/components/common/CtrlsBar.vue'
+import DialogWrapper from '@/components/common/DialogWrapper.vue'
 import SegmentedControl, { type SegmentOption } from '@/components/common/SegmentedControl.vue'
 import NetworkToolsPanel from '@/components/tools/NetworkToolsPanel.vue'
+import OpenConnectPanel from '@/components/tools/OpenConnectPanel.vue'
 import OpenVPNPanel from '@/components/tools/OpenVPNPanel.vue'
 import TailscalePanel from '@/components/tools/TailscalePanel.vue'
 import TerminalPanel from '@/components/tools/TerminalPanel.vue'
 import UsbipPanel from '@/components/tools/UsbipPanel.vue'
-import { usePaddingForViews } from '@/composables/use-padding-for-views'
+import { taildropSendSessions } from '@/composables/taildropSend'
 import type { SSHSessionOptions } from '@/composables/tailscaleSSH'
+import { usePaddingForViews } from '@/composables/use-padding-for-views'
+import { hasActiveUsbipSharing } from '@/composables/usbipProvider'
 import {
   StartedService,
+  type OpenConnectEndpointStatus,
   type OpenVPNEndpointStatus,
   type TailscaleEndpointStatus,
   type USBIPServerStatus,
 } from '@/gen/daemon/started_service_pb'
+import { language } from '@/store/settings'
 import {
   CpuChipIcon,
+  GlobeAltIcon,
   ShareIcon,
   ShieldCheckIcon,
   WrenchScrewdriverIcon,
 } from '@heroicons/vue/24/outline'
-import { computed, ref, watch, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { onBeforeRouteLeave, useRouter, type RouteLocationNormalized } from 'vue-router'
 
 enum TOOLS_TAB_TYPE {
   network = 'tools',
   usbip = 'usbip',
   openvpn = 'openvpn',
+  openconnect = 'openconnect',
   tailscale = 'tailscale',
 }
 
 const { t } = useI18n()
+const router = useRouter()
 
 const activeTab = ref<string>(TOOLS_TAB_TYPE.network)
 
 const usbipSupported = computed(() => can('usbip'))
 const openvpnSupported = computed(() => can('openvpn'))
+const openconnectSupported = computed(() => can('openconnect'))
+const taildropSupported = computed(() => can('taildrop'))
 
 const tailscaleEndpoints = ref<TailscaleEndpointStatus[]>([])
 const openvpnEndpoints = ref<OpenVPNEndpointStatus[]>([])
+const openconnectEndpoints = ref<OpenConnectEndpointStatus[]>([])
 const usbipServers = ref<USBIPServerStatus[]>([])
 
 // Keep the status subscriptions at page level: the service tabs cannot mount
 // first to discover whether they should be visible. Each effect also restarts
-// its stream when the active sing-box backend changes.
+// its stream when the active sing-box backend or UI language changes (so
+// server-localized stateText updates immediately).
 watchEffect((onCleanup) => {
+  void language.value
   tailscaleEndpoints.value = []
   if (!getSingboxClient()) return
 
@@ -106,12 +149,25 @@ watchEffect((onCleanup) => {
 })
 
 watchEffect((onCleanup) => {
+  void language.value
   openvpnEndpoints.value = []
   if (!openvpnSupported.value || !getSingboxClient()) return
 
   const handle = runStream(
     (signal) => serverStream(StartedService.method.subscribeOpenVPNStatus, {}, signal),
     (message) => (openvpnEndpoints.value = message.endpoints),
+  )
+  onCleanup(handle.close)
+})
+
+watchEffect((onCleanup) => {
+  void language.value
+  openconnectEndpoints.value = []
+  if (!openconnectSupported.value || !getSingboxClient()) return
+
+  const handle = runStream(
+    (signal) => serverStream(StartedService.method.subscribeOpenConnectStatus, {}, signal),
+    (message) => (openconnectEndpoints.value = message.endpoints),
   )
   onCleanup(handle.close)
 })
@@ -127,13 +183,69 @@ watchEffect((onCleanup) => {
   onCleanup(handle.close)
 })
 
+const tailscaleTabCount = computed<string | number | undefined>(() => {
+  const needsAttention = tailscaleEndpoints.value.some(
+    (endpoint) =>
+      endpoint.backendState === 'NeedsLogin' ||
+      endpoint.backendState === 'NeedsMachineAuth' ||
+      taildropSendSessions(endpoint.endpointTag).some((session) => session.error !== ''),
+  )
+  if (needsAttention) return '!'
+  if (!taildropSupported.value) return undefined
+  const unread = tailscaleEndpoints.value.reduce(
+    (total, endpoint) => total + endpoint.unreadFileCount,
+    0,
+  )
+  return unread > 0 ? unread : undefined
+})
+
+const openvpnTabCount = computed<string | undefined>(() =>
+  openvpnEndpoints.value.some(
+    (endpoint) => endpoint.state === 'auth-pending' || endpoint.state === 'error',
+  )
+    ? '!'
+    : undefined,
+)
+
+const openconnectTabCount = computed<string | undefined>(() =>
+  openconnectEndpoints.value.some(
+    (endpoint) => endpoint.state === 'auth-pending' || endpoint.state === 'error',
+  )
+    ? '!'
+    : undefined,
+)
+
 const tabOptions = computed<SegmentOption[]>(() => [
   { value: TOOLS_TAB_TYPE.network, label: t(TOOLS_TAB_TYPE.network), icon: WrenchScrewdriverIcon },
   ...(tailscaleEndpoints.value.length > 0
-    ? [{ value: TOOLS_TAB_TYPE.tailscale, label: t(TOOLS_TAB_TYPE.tailscale), icon: ShareIcon }]
+    ? [
+        {
+          value: TOOLS_TAB_TYPE.tailscale,
+          label: t(TOOLS_TAB_TYPE.tailscale),
+          icon: ShareIcon,
+          count: tailscaleTabCount.value,
+        },
+      ]
     : []),
   ...(openvpnSupported.value && openvpnEndpoints.value.length > 0
-    ? [{ value: TOOLS_TAB_TYPE.openvpn, label: t(TOOLS_TAB_TYPE.openvpn), icon: ShieldCheckIcon }]
+    ? [
+        {
+          value: TOOLS_TAB_TYPE.openvpn,
+          label: t(TOOLS_TAB_TYPE.openvpn),
+          icon: ShieldCheckIcon,
+          count: openvpnTabCount.value,
+        },
+      ]
+    : []),
+  ...(openconnectSupported.value && openconnectEndpoints.value.length > 0
+    ? [
+        {
+          value: TOOLS_TAB_TYPE.openconnect,
+          label: t(TOOLS_TAB_TYPE.openconnect),
+          icon: GlobeAltIcon,
+          count: openconnectTabCount.value,
+        },
+      ]
     : []),
   ...(usbipSupported.value && usbipServers.value.length > 0
     ? [{ value: TOOLS_TAB_TYPE.usbip, label: t(TOOLS_TAB_TYPE.usbip), icon: CpuChipIcon }]
@@ -147,6 +259,44 @@ watch(tabOptions, (options) => {
     activeTab.value = TOOLS_TAB_TYPE.network
   }
 })
+
+// Warn before leaving the Tools page while WebUSB devices are being shared,
+// since unmounting tears down the ProvideUSBDevices stream.
+const leaveDialogOpen = ref(false)
+let pendingRoute: RouteLocationNormalized | null = null
+let allowNextLeave = false
+
+onBeforeRouteLeave((to) => {
+  if (allowNextLeave || !hasActiveUsbipSharing.value) {
+    allowNextLeave = false
+    return true
+  }
+  pendingRoute = to
+  leaveDialogOpen.value = true
+  return false
+})
+
+const cancelLeave = () => {
+  leaveDialogOpen.value = false
+  pendingRoute = null
+}
+
+const confirmLeave = () => {
+  const target = pendingRoute
+  leaveDialogOpen.value = false
+  pendingRoute = null
+  if (!target) return
+  allowNextLeave = true
+  void router.push(target)
+}
+
+const onBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!hasActiveUsbipSharing.value) return
+  event.preventDefault()
+}
+
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 // On mobile the CtrlsBar floats fixed over the top, so the scroll area needs
 // padding to keep its content clear of the bar.

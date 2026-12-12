@@ -42,6 +42,15 @@
           :options="FONT_SIZES.map((value) => ({ value, label: String(value) }))"
         />
       </label>
+
+      <label class="flex cursor-pointer items-center justify-between gap-2 pt-1 text-sm">
+        <span>{{ $t('terminalAlwaysShowSymbolBar') }}</span>
+        <input
+          type="checkbox"
+          class="toggle toggle-sm"
+          v-model="terminalConfig.symbolBarAlwaysShow"
+        />
+      </label>
     </div>
   </DialogWrapper>
 </template>

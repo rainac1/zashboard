@@ -20,8 +20,11 @@ import {
   type WebUsbUnavailableReason,
 } from '@/helper/webusb'
 import { activeBackend } from '@/store/setup'
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+const sharingProviders = ref(new Set<symbol>())
+export const hasActiveUsbipSharing = computed(() => sharingProviders.value.size > 0)
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -543,7 +546,29 @@ export function useUsbipProvider(serverTag: string) {
     void session.value?.detach(deviceId)
   }
 
+  const providerToken = Symbol('usbip-provider')
+  watchEffect(() => {
+    const sharing =
+      devices.value.some((device) => device.state !== 'error') || reconnectPending.value
+    const current = sharingProviders.value
+    const has = current.has(providerToken)
+    if (sharing && !has) {
+      const next = new Set(current)
+      next.add(providerToken)
+      sharingProviders.value = next
+    } else if (!sharing && has) {
+      const next = new Set(current)
+      next.delete(providerToken)
+      sharingProviders.value = next
+    }
+  })
+
   onBeforeUnmount(() => {
+    if (sharingProviders.value.has(providerToken)) {
+      const next = new Set(sharingProviders.value)
+      next.delete(providerToken)
+      sharingProviders.value = next
+    }
     session.value?.close()
     session.value = null
   })

@@ -15,6 +15,61 @@
     </template>
 
     <div class="flex flex-col gap-4 text-sm">
+      <!-- Network & self auth actions -->
+      <template v-if="isSelf && (endpoint.networkName || interactiveAuth)">
+        <section
+          v-if="endpoint.networkName"
+          class="flex flex-col gap-1"
+        >
+          <div class="text-base-content/45 px-1 text-xs">{{ $t('networkLabel') }}</div>
+          <div class="divide-base-content/8 bg-base-200/40 divide-y overflow-hidden rounded-xl">
+            <DataRow :label="$t('networkLabel')">{{ endpoint.networkName }}</DataRow>
+          </div>
+        </section>
+
+        <div
+          v-if="interactiveAuth && !confirmingLogout"
+          class="flex flex-wrap justify-end gap-2"
+        >
+          <button
+            v-if="reauthenticateSupported"
+            class="btn btn-sm rounded-lg"
+            @click="reauthenticate"
+          >
+            <KeyIcon class="h-4 w-4" />
+            {{ $t('reauthenticate') }}
+          </button>
+          <button
+            class="btn btn-error btn-soft btn-sm rounded-lg"
+            @click="confirmingLogout = true"
+          >
+            <ArrowRightOnRectangleIcon class="h-4 w-4" />
+            {{ $t('logout') }}
+          </button>
+        </div>
+
+        <div
+          v-if="interactiveAuth && confirmingLogout"
+          class="bg-error/10 border-error/25 flex flex-col gap-3 rounded-xl border p-3"
+        >
+          <p class="text-base-content/85 text-sm">{{ $t('tailscaleLogoutConfirm') }}</p>
+          <div class="flex justify-end gap-2">
+            <button
+              class="btn btn-sm rounded-lg"
+              @click="confirmingLogout = false"
+            >
+              {{ $t('cancel') }}
+            </button>
+            <button
+              class="btn btn-error btn-sm rounded-lg"
+              @click="logout"
+            >
+              {{ $t('logout') }}
+            </button>
+          </div>
+        </div>
+      </template>
+
       <!-- Addresses -->
       <section class="flex flex-col gap-1">
         <div class="text-base-content/45 px-1 text-xs">{{ $t('addresses') }}</div>
@@ -66,11 +121,17 @@
         </div>
         <template v-if="pingLatest">
           <div class="divide-base-content/8 bg-base-200/40 divide-y overflow-hidden rounded-xl">
-            <DataRow :label="pingLatest.isDirect ? $t('directConnection') : $t('derpRelayed')">
+            <DataRow :label="pingConnectionLabel">
               {{ pingLatest.latencyMs.toFixed(1) }} ms
             </DataRow>
             <DataRow
-              v-if="!pingLatest.isDirect && pingLatest.derpRegionCode"
+              v-if="!pingLatest.isDirect && pingLatest.peerRelay"
+              :label="$t('peerRelay')"
+            >
+              {{ pingLatest.peerRelay }}
+            </DataRow>
+            <DataRow
+              v-if="!pingLatest.isDirect && !pingLatest.peerRelay && pingLatest.derpRegionCode"
               :label="$t('derpRegion')"
             >
               {{ pingLatest.derpRegionCode }}
@@ -117,7 +178,7 @@
             v-if="!peer.online && peer.lastSeen > 0n"
             :label="$t('lastSeen')"
           >
-            {{ fromNow(peer.lastSeen) }}
+            {{ lastSeenText }}
           </DataRow>
           <DataRow
             v-if="peer.exitNodeOption"
@@ -178,6 +239,7 @@
 </template>
 
 <script setup lang="ts">
+import { can } from '@/assembly/backend'
 import { getSingboxClient } from '@/assembly/tools'
 import DialogWrapper from '@/components/common/DialogWrapper.vue'
 import PingSparkline from '@/components/tools/PingSparkline.vue'
@@ -188,14 +250,17 @@ import type {
   TailscalePingResponse,
 } from '@/gen/daemon/started_service_pb'
 import { showNotification } from '@/helper/notification'
+import { getRequestErrorMessage } from '@/helper/request-error'
 import {
+  ArrowRightOnRectangleIcon,
   ArrowUpTrayIcon,
   CommandLineIcon,
   DocumentDuplicateIcon,
+  KeyIcon,
   PlayIcon,
   StopIcon,
 } from '@heroicons/vue/24/outline'
-import { useClipboard } from '@vueuse/core'
+import { useClipboard, useNow } from '@vueuse/core'
 import dayjs from 'dayjs'
 import { computed, defineComponent, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -216,6 +281,30 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { copy } = useClipboard()
+const now = useNow({ interval: 30_000 })
+
+const reportError = (error: unknown) => {
+  showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
+}
+
+const interactiveAuth = computed(() => props.isSelf && !props.endpoint.keyAuth)
+const reauthenticateSupported = computed(() => can('tailscaleReauthenticate'))
+const confirmingLogout = ref(false)
+
+const reauthenticate = () => {
+  getSingboxClient()
+    ?.client.tailscaleReauthenticate({ endpointTag: props.endpoint.endpointTag })
+    .catch(reportError)
+  isOpen.value = false
+}
+
+const logout = () => {
+  confirmingLogout.value = false
+  getSingboxClient()
+    ?.client.tailscaleLogout({ endpointTag: props.endpoint.endpointTag })
+    .catch(reportError)
+  isOpen.value = false
+}
 
 const DataRow = defineComponent({
   props: { label: String },
@@ -259,12 +348,16 @@ const magicDNS = computed(() => props.peer.dnsName.replace(/\.$/, ''))
 const ipv4 = computed(() => props.peer.tailscaleIPs.find((a) => !a.includes(':')))
 const ipv6 = computed(() => props.peer.tailscaleIPs.find((a) => a.includes(':')))
 
-const fromNow = (epochSeconds: bigint) => dayjs(Number(epochSeconds) * 1000).fromNow()
+const fromNow = (epochSeconds: bigint) => {
+  void now.value
+  return dayjs(Number(epochSeconds) * 1000).fromNow()
+}
 const keyExpiryText = computed(() => {
   if (props.peer.expired) return t('expired')
   if (props.peer.keyExpiry > 0n) return fromNow(props.peer.keyExpiry)
   return t('disabledLabel')
 })
+const lastSeenText = computed(() => fromNow(props.peer.lastSeen))
 
 const sshAvailable = computed(
   () => !props.isSelf && props.peer.online && props.peer.sshHostKeys.length > 0,
@@ -301,6 +394,13 @@ const pingLatest = ref<TailscalePingResponse>()
 const pingHistory = ref<number[]>([])
 let pingController: AbortController | null = null
 
+const pingConnectionLabel = computed(() => {
+  if (!pingLatest.value) return ''
+  if (pingLatest.value.isDirect) return t('directConnection')
+  if (pingLatest.value.peerRelay) return t('peerRelayConnection')
+  return t('derpRelayed')
+})
+
 const startPing = async () => {
   const c = getSingboxClient()
   if (!c) return
@@ -323,7 +423,7 @@ const startPing = async () => {
       pingHistory.value = next.length > 30 ? next.slice(next.length - 30) : next
     }
   } catch (e) {
-    if (!pingController.signal.aborted) pingError.value = String(e)
+    if (!pingController.signal.aborted) pingError.value = getRequestErrorMessage(e)
   } finally {
     pingRunning.value = false
   }
@@ -344,12 +444,18 @@ const resetPing = () => {
 // Stop pinging and clear stale results whenever the dialog closes or the
 // dialog instance is reused for a different peer.
 watch(isOpen, (open) => {
-  if (!open) resetPing()
+  if (!open) {
+    resetPing()
+    confirmingLogout.value = false
+  }
 })
 
 watch(
   () => props.peer.stableID,
-  () => resetPing(),
+  () => {
+    resetPing()
+    confirmingLogout.value = false
+  },
 )
 
 onBeforeUnmount(stopPing)

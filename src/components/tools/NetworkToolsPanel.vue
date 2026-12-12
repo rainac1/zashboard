@@ -15,15 +15,14 @@
           </div>
           <div class="setting-item">
             <div class="setting-item-label">{{ $t('outbound') }}</div>
-            <SelectInput
-              class="select select-sm min-w-24"
-              v-model="nqOutbound"
+            <button
+              type="button"
+              class="select select-sm flex min-w-28 max-w-48 items-center justify-between gap-2 text-left sm:max-w-64"
               :disabled="nqRunning"
-              :options="[
-                { value: '', label: $t('default') },
-                ...outboundTags.map((value) => ({ value, label: value })),
-              ]"
-            />
+              @click="openOutboundPicker('nq')"
+            >
+              <span class="truncate">{{ nqOutbound || $t('default') }}</span>
+            </button>
           </div>
           <div class="setting-item">
             <div class="setting-item-label">{{ $t('maxRuntime') }}</div>
@@ -191,15 +190,14 @@
           </div>
           <div class="setting-item">
             <div class="setting-item-label">{{ $t('outbound') }}</div>
-            <SelectInput
-              class="select select-sm min-w-24"
-              v-model="stunOutbound"
+            <button
+              type="button"
+              class="select select-sm flex min-w-28 max-w-48 items-center justify-between gap-2 text-left sm:max-w-64"
               :disabled="stunRunning"
-              :options="[
-                { value: '', label: $t('default') },
-                ...outboundTags.map((value) => ({ value, label: value })),
-              ]"
-            />
+              @click="openOutboundPicker('stun')"
+            >
+              <span class="truncate">{{ stunOutbound || $t('default') }}</span>
+            </button>
           </div>
           <div class="setting-item">
             <button
@@ -279,18 +277,67 @@
         </div>
       </section>
     </div>
+
+    <DialogWrapper
+      v-model="outboundPickerOpen"
+      :title="$t('outbound')"
+    >
+      <div class="flex flex-col gap-3">
+        <input
+          ref="outboundSearchEl"
+          v-model="outboundSearch"
+          class="input input-sm w-full rounded-lg"
+          :placeholder="$t('search')"
+        />
+        <div class="divide-base-content/8 bg-base-200/40 divide-y overflow-hidden rounded-xl">
+          <button
+            type="button"
+            class="setting-item hover:bg-base-content/3 active:bg-base-content/5 w-full text-left transition-colors"
+            @click="selectOutbound('')"
+          >
+            <span class="setting-item-label">{{ $t('default') }}</span>
+            <CheckIcon
+              v-if="currentOutbound === ''"
+              class="text-primary h-4 w-4 shrink-0"
+            />
+          </button>
+          <button
+            v-for="item in filteredOutbounds"
+            :key="item.tag"
+            type="button"
+            class="setting-item hover:bg-base-content/3 active:bg-base-content/5 w-full text-left transition-colors"
+            @click="selectOutbound(item.tag)"
+          >
+            <span class="setting-item-label flex min-w-0 items-center gap-2">
+              <span class="truncate text-sm">{{ item.tag }}</span>
+              <span class="text-base-content/40 shrink-0 text-xs">
+                {{ item.type }}
+                <template v-if="item.delay > 0"> · {{ item.delay }} ms</template>
+              </span>
+            </span>
+            <CheckIcon
+              v-if="currentOutbound === item.tag"
+              class="text-primary h-4 w-4 shrink-0"
+            />
+          </button>
+        </div>
+      </div>
+    </DialogWrapper>
   </div>
 </template>
 
 <script setup lang="ts">
+import { proxyMap } from '@/assembly/proxies'
 import { getSingboxClient } from '@/assembly/tools'
-import SelectInput from '@/components/common/SelectInput.vue'
-import TimeSeriesChart from '@/components/charts/TimeSeriesChart.vue'
 import { chartTooltipRow } from '@/components/charts/chart-tooltip'
 import { getChartPointValue, type ChartTooltipParam } from '@/components/charts/chart-types'
+import TimeSeriesChart from '@/components/charts/TimeSeriesChart.vue'
+import DialogWrapper from '@/components/common/DialogWrapper.vue'
+import SelectInput from '@/components/common/SelectInput.vue'
 import type { NetworkQualityTestProgress, STUNTestProgress } from '@/gen/daemon/started_service_pb'
-import { proxyMap } from '@/assembly/proxies'
-import { computed, defineComponent, h, onBeforeUnmount, ref } from 'vue'
+import { getRequestErrorMessage } from '@/helper/request-error'
+import { CheckIcon } from '@heroicons/vue/24/outline'
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const NETWORK_QUALITY_DEFAULT_URL = 'https://mensura.cdn-apple.com/api/v1/gm/config'
@@ -336,7 +383,56 @@ const AccuracyBadge = defineComponent({
 })
 
 const client = () => getSingboxClient()
-const outboundTags = computed(() => Object.keys(proxyMap.value))
+const outboundEntries = computed(() =>
+  Object.values(proxyMap.value).map((proxy) => ({
+    tag: proxy.name,
+    type: proxy.type,
+    delay: proxy.history?.at(-1)?.delay ?? 0,
+  })),
+)
+
+const outboundPickerTarget = ref<'nq' | 'stun' | null>(null)
+const outboundPickerOpen = computed({
+  get: () => outboundPickerTarget.value !== null,
+  set: (open: boolean) => {
+    if (!open) outboundPickerTarget.value = null
+  },
+})
+const outboundSearch = ref('')
+const outboundSearchEl = useTemplateRef<HTMLInputElement>('outboundSearchEl')
+
+const currentOutbound = computed(() =>
+  outboundPickerTarget.value === 'stun' ? stunOutbound.value : nqOutbound.value,
+)
+
+const filteredOutbounds = computed(() => {
+  const query = outboundSearch.value.trim().toLowerCase()
+  if (query === '') return outboundEntries.value
+  return outboundEntries.value.filter(
+    (item) =>
+      item.tag.toLowerCase().includes(query) || item.type.toLowerCase().includes(query),
+  )
+})
+
+const openOutboundPicker = (target: 'nq' | 'stun') => {
+  outboundSearch.value = ''
+  outboundPickerTarget.value = target
+}
+
+const selectOutbound = (tag: string) => {
+  if (outboundPickerTarget.value === 'stun') {
+    stunOutbound.value = tag
+  } else if (outboundPickerTarget.value === 'nq') {
+    nqOutbound.value = tag
+  }
+  outboundPickerTarget.value = null
+}
+
+watch(outboundPickerOpen, async (open) => {
+  if (!open) return
+  await nextTick()
+  outboundSearchEl.value?.focus()
+})
 
 const formatBitrate = (bps: number | bigint): string => {
   const value = Number(bps)
@@ -464,7 +560,7 @@ const startNetworkQuality = async () => {
       if (update.isFinal) break
     }
   } catch (e) {
-    if (!nqController.signal.aborted) nqError.value = String(e)
+    if (!nqController.signal.aborted) nqError.value = getRequestErrorMessage(e)
   } finally {
     nqRunning.value = false
   }
@@ -500,7 +596,7 @@ const startStun = async () => {
       if (update.isFinal) break
     }
   } catch (e) {
-    if (!stunController.signal.aborted) stunError.value = String(e)
+    if (!stunController.signal.aborted) stunError.value = getRequestErrorMessage(e)
   } finally {
     stunRunning.value = false
   }

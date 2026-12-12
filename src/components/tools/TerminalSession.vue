@@ -4,11 +4,47 @@
     v-show="active"
     data-page-swipe-ignore
   >
-    <div
-      ref="terminalEl"
-      class="min-h-0 flex-1 overflow-hidden rounded p-1"
-      :style="hostStyle"
-    ></div>
+    <div class="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref="terminalEl"
+        class="min-h-0 flex-1 overflow-hidden rounded p-1"
+        :style="hostStyle"
+      ></div>
+      <div
+        v-if="active && (connecting || banner)"
+        class="bg-base-100/80 absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 p-4 backdrop-blur-xs"
+      >
+        <span
+          v-if="connecting"
+          class="loading loading-spinner loading-md"
+        />
+        <div
+          v-if="banner"
+          class="bg-base-200 max-w-lg rounded-xl p-4 text-sm break-words whitespace-pre-wrap shadow-lg"
+        >
+          <template
+            v-for="(part, index) in bannerParts"
+            :key="index"
+          >
+            <a
+              v-if="part.url"
+              :href="part.url"
+              target="_blank"
+              rel="noreferrer"
+              class="link link-primary break-all"
+              >{{ part.text }}</a
+            >
+            <template v-else>{{ part.text }}</template>
+          </template>
+        </div>
+        <span
+          v-else
+          class="text-base-content/70 text-sm"
+        >
+          {{ $t('connecting') }}
+        </span>
+      </div>
+    </div>
 
     <TerminalSymbolBar
       v-if="barVisible"
@@ -61,13 +97,40 @@ const emit = defineEmits<{
 const terminalBg = ref('#000000')
 const modifiers = ref<Modifiers>({ ctrl: 'off', alt: 'off' })
 const keyboardInset = useKeyboardInset()
+const connecting = ref(true)
+const banner = ref<string | null>(null)
 
-// Mobile symbol bar: only while this session is active and the soft keyboard is
-// up (desktop keeps the inset at 0). TerminalPanel tracks the visual viewport
-// (useViewportHeight), so this container's bottom sits just above the keyboard;
-// the bar is a flex child that takes its own space and the terminal flexes into
-// what remains, so they never overlap.
-const barVisible = computed(() => props.active && keyboardInset.value > 100)
+const BANNER_URL_REGEX = /https?:\/\/[^\s]+/g
+
+const bannerParts = computed(() => {
+  const text = banner.value
+  if (!text) return []
+  const parts: { text: string; url?: string }[] = []
+  let plainStart = 0
+  for (const match of text.matchAll(BANNER_URL_REGEX)) {
+    const offset = match.index
+    if (offset > plainStart) {
+      parts.push({ text: text.slice(plainStart, offset) })
+    }
+    const url = match[0]
+    parts.push({ text: url, url })
+    plainStart = offset + url.length
+  }
+  if (plainStart < text.length) {
+    parts.push({ text: text.slice(plainStart) })
+  }
+  return parts
+})
+
+// Mobile symbol bar: shown while the soft keyboard is up, or always when enabled
+// in terminal settings. TerminalPanel tracks the visual viewport (useViewportHeight),
+// so this container's bottom sits just above the keyboard; the bar is a flex child
+// that takes its own space and the terminal flexes into what remains.
+const barVisible = computed(
+  () =>
+    props.active &&
+    (keyboardInset.value > 100 || Boolean(terminalConfig.value.symbolBarAlwaysShow)),
+)
 const hostStyle = computed(() => ({ background: terminalBg.value }))
 
 const terminalEl = useTemplateRef<HTMLDivElement>('terminalEl')
@@ -134,7 +197,7 @@ const handleKey = (key: TerminalKey) => {
 const handlePaste = () => {
   navigator.clipboard?.readText?.().then(
     (text) => {
-      if (text) sendRaw(text)
+      if (text) terminal?.paste(text)
     },
     () => {},
   )
@@ -221,13 +284,24 @@ const connect = () => {
     onMessage: (msg) => {
       const m = msg.message
       switch (m.case) {
-        case 'authBanner':
-          terminal?.write(m.value.message.replaceAll('\n', '\r\n'))
+        case 'authBanner': {
+          const bannerMessage = m.value.message.trim()
+          if (bannerMessage !== '') {
+            const previous = banner.value
+            if (!previous) {
+              banner.value = bannerMessage
+            } else if (!previous.includes(bannerMessage)) {
+              banner.value = `${previous}\n\n${bannerMessage}`
+            }
+          }
           break
+        }
         case 'ready':
           ready = true
           lastStatus = null
           setStatus('')
+          connecting.value = false
+          banner.value = null
           break
         case 'output':
           terminal?.write(m.value.data)
@@ -239,12 +313,14 @@ const connect = () => {
           if (exit.errorMessage !== '') text += `: ${exit.errorMessage}`
           lastStatus = text
           setStatus(text)
+          connecting.value = false
           emit('exit', exit.exitCode === 0 && exit.errorMessage === '')
           break
         }
         case 'error':
           lastStatus = m.value.message
           setStatus(m.value.message)
+          connecting.value = false
           break
       }
     },
@@ -256,6 +332,7 @@ const connect = () => {
       } else {
         setStatus(lastStatus ?? t('sessionClosed'))
       }
+      connecting.value = false
       if (terminal) terminal.options.cursorBlink = false
     },
   })

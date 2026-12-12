@@ -28,10 +28,12 @@ import { daeCapabilities } from './capabilities'
 
 // usbip 需要 sing-box gRPC API v2(ProvideUSBDevices 流)
 const USBIP_MIN_API_VERSION = 2
-// OpenVPN 需要 sing-box gRPC API v3(SubscribeOpenVPNStatus 流)
+// OpenVPN / OpenConnect 需要 sing-box gRPC API v3(SubscribeOpenVPNStatus / SubscribeOpenConnectStatus 流)
 const OPENVPN_MIN_API_VERSION = 3
 // Taildrop 需要 sing-box gRPC API v4(SubscribeTaildropInbox / SendTaildropFiles 等)
 const TAILDROP_MIN_API_VERSION = 4
+// Tailscale 重新认证需要 sing-box gRPC API v5(TailscaleReauthenticate)
+const TAILSCALE_REAUTHENTICATE_MIN_API_VERSION = 5
 
 export enum Core {
   Mihomo = 'mihomo',
@@ -126,7 +128,9 @@ export type Cap =
   | 'startedAt'
   | 'usbip'
   | 'openvpn'
+  | 'openconnect'
   | 'taildrop'
+  | 'tailscaleReauthenticate'
   // 路由可见性(规则页在 sing-box 上没有意义)
   | 'rules'
 
@@ -233,7 +237,9 @@ const singboxCaps = computed<Caps>(() => {
     startedAt: true,
     usbip: apiVersion.value >= USBIP_MIN_API_VERSION,
     openvpn: apiVersion.value >= OPENVPN_MIN_API_VERSION,
+    openconnect: apiVersion.value >= OPENVPN_MIN_API_VERSION,
     taildrop: apiVersion.value >= TAILDROP_MIN_API_VERSION,
+    tailscaleReauthenticate: apiVersion.value >= TAILSCALE_REAUTHENTICATE_MIN_API_VERSION,
 
     customGlobalNode: true,
     logTypeFilter: true,

@@ -5,6 +5,7 @@ export interface TerminalConfig {
   darkThemeName: string
   fontFamily: string
   fontSize: number
+  symbolBarAlwaysShow?: boolean
 }
 
 export const DEFAULT_TERMINAL_FONT =
@@ -36,6 +37,7 @@ const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
   darkThemeName: DEFAULT_DARK_THEME_NAME,
   fontFamily: '',
   fontSize: DEFAULT_TERMINAL_FONT_SIZE,
+  symbolBarAlwaysShow: false,
 }
 
 export const terminalConfig = useStorage<TerminalConfig>('config/terminal', {
