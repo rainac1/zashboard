@@ -347,7 +347,6 @@ const sections = computed(() => {
         if (activeBackend.value?.type === 'singbox') {
           const sb = conn as unknown as SingboxPbConnection
           if (sb.inbound) rows.push({ label: t('inboundLabel'), value: sb.inbound })
-          if (sb.user && sb.inbound) rows.push({ label: t('username'), value: sb.user })
           if (sb.ipVersion > 0) rows.push({ label: 'IP', value: `IPv${sb.ipVersion}` })
           if (sb.processInfo?.processId) {
             rows.push({ label: 'PID', value: String(sb.processInfo.processId) })

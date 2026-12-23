@@ -112,11 +112,27 @@
             </div>
           </template>
 
+          <div
+            v-if="challengePhase(endpoint) === 'submitted'"
+            class="text-base-content/60 flex items-center gap-2 py-2 text-sm"
+            role="status"
+          >
+            <span class="loading loading-spinner loading-xs" />
+            {{ $t('ovpnVerifying') }}
+          </div>
+
           <form
             v-else-if="endpoint.authChallenge.challenge.case === 'form'"
             class="flex flex-col gap-3"
             @submit.prevent="submitForm(endpoint)"
           >
+            <div
+              v-if="Number(endpoint.authChallenge.deadline) > 0"
+              class="font-mono text-sm tabular-nums"
+              :class="isExpired(endpoint) ? 'text-error' : 'text-base-content/60'"
+            >
+              {{ formatCountdown(endpoint) }}
+            </div>
             <label
               v-for="field in endpoint.authChallenge.challenge.value.fields"
               :key="field.submissionKey"
@@ -127,6 +143,7 @@
                 v-if="field.kind === 'select'"
                 v-model="getFormValues(endpoint)[field.submissionKey]"
                 class="select select-sm select-bordered w-full"
+                :disabled="isFormDisabled(endpoint)"
               >
                 <option
                   v-for="option in field.options"
@@ -142,13 +159,19 @@
                 class="input input-sm input-bordered w-full"
                 :type="field.kind === 'password' ? 'password' : 'text'"
                 autocomplete="off"
+                :disabled="isFormDisabled(endpoint)"
               />
             </label>
             <div class="flex items-center gap-2">
               <button
                 type="submit"
                 class="btn btn-primary btn-sm"
+                :disabled="isFormDisabled(endpoint)"
               >
+                <span
+                  v-if="challengePhase(endpoint) === 'submitting'"
+                  class="loading loading-spinner loading-xs"
+                />
                 {{
                   endpoint.authChallenge.challenge.value.fields.length === 0
                     ? $t('ocContinue')
@@ -158,6 +181,7 @@
               <button
                 type="button"
                 class="btn btn-ghost btn-sm"
+                :disabled="challengePhase(endpoint) === 'submitting'"
                 @click="cancelChallenge(endpoint.endpointTag, endpoint.authChallenge.id)"
               >
                 {{ $t('ovpnCancel') }}
@@ -221,10 +245,36 @@ defineProps<{ endpoints: VPNEndpointStatus[] }>()
 
 const { t } = useI18n()
 const { copy } = useClipboard()
-const now = useNow({ interval: 30_000 })
+const now = useNow({ interval: 1000 })
 const formState = reactive<Record<string, Record<string, string>>>({})
+const phaseState = reactive<Record<string, 'idle' | 'submitting' | 'submitted'>>({})
 const qrOpen = ref(false)
 const qrUrl = ref('')
+
+const challengeKey = (endpoint: VPNEndpointStatus) =>
+  `${endpoint.endpointTag}:${endpoint.authChallenge?.id ?? ''}`
+
+const challengePhase = (endpoint: VPNEndpointStatus) =>
+  phaseState[challengeKey(endpoint)] ?? 'idle'
+
+const remainingSeconds = (endpoint: VPNEndpointStatus) => {
+  const deadline = Number(endpoint.authChallenge?.deadline ?? 0n) * 1000
+  if (deadline <= 0) return -1
+  return Math.max(0, Math.ceil((deadline - now.value.getTime()) / 1000))
+}
+
+const isExpired = (endpoint: VPNEndpointStatus) => {
+  const deadline = Number(endpoint.authChallenge?.deadline ?? 0n)
+  return deadline > 0 && remainingSeconds(endpoint) === 0
+}
+
+const isFormDisabled = (endpoint: VPNEndpointStatus) =>
+  challengePhase(endpoint) !== 'idle' || isExpired(endpoint)
+
+const formatCountdown = (endpoint: VPNEndpointStatus) => {
+  const s = Math.max(0, remainingSeconds(endpoint))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
 
 const isHttpUrl = (url: string) => /^https?:\/\//i.test(url)
 
@@ -289,15 +339,24 @@ const reportError = (error: unknown) => {
 
 const submitForm = (endpoint: VPNEndpointStatus) => {
   const challenge = endpoint.authChallenge
-  if (!challenge) return
+  const client = getSingboxClient()
+  if (!challenge || !client || isFormDisabled(endpoint)) return
+  const key = challengeKey(endpoint)
   const values = { ...getFormValues(endpoint) }
-  getSingboxClient()
-    ?.client.submitVPNAuthResponse({
+  phaseState[key] = 'submitting'
+  client.client
+    .submitVPNAuthResponse({
       endpointTag: endpoint.endpointTag,
       challengeID: challenge.id,
       response: { case: 'form', value: { values } },
     })
-    .catch(reportError)
+    .then(() => {
+      phaseState[key] = 'submitted'
+    })
+    .catch((error: unknown) => {
+      phaseState[key] = 'idle'
+      reportError(error)
+    })
 }
 
 const cancelChallenge = (endpointTag: string, challengeID: string) => {

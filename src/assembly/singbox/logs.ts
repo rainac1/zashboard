@@ -6,10 +6,7 @@ import { subscribeStream } from '@/api/singbox/subscriptions'
 import { LOG_LEVEL } from '@/constant'
 import { LogLevel as PbLogLevel, type Log as PbLog } from '@/gen/daemon/started_service_pb'
 import type { Log } from '@/types'
-import { ref } from 'vue'
 import type { LogsDriver } from '../driver/types'
-
-export const singboxDefaultLogLevel = ref<Log['type'] | null>(null)
 
 const logLevelToType = (level: PbLogLevel): Log['type'] => {
   switch (level) {
@@ -64,9 +61,6 @@ export const logsDriver: LogsDriver = {
         if (msg.reset) {
           shouldReset = true
           batch.length = 0
-        }
-        if (msg.defaultLevel !== undefined) {
-          singboxDefaultLogLevel.value = logLevelToType(msg.defaultLevel)
         }
         for (const m of msg.messages) {
           if (levelFilter === null || (levelFilter !== undefined && m.level > levelFilter)) continue

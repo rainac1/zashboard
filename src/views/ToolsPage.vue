@@ -106,6 +106,7 @@ import {
 } from '@/gen/daemon/started_service_pb'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { language } from '@/store/settings'
+import { activeUuid } from '@/store/setup'
 import {
   CpuChipIcon,
   GlobeAltIcon,
@@ -159,11 +160,21 @@ watchEffect((onCleanup) => {
   onCleanup(handle.close)
 })
 
+watch(activeUuid, () => {
+  vpnLegacyFallback.value = false
+})
+
 watchEffect((onCleanup) => {
   void language.value
   vpnEndpoints.value = []
-  vpnLegacyFallback.value = false
-  if (!singboxServiceStarted.value || !openvpnSupported.value || !getSingboxClient()) return
+  if (
+    vpnLegacyFallback.value ||
+    !singboxServiceStarted.value ||
+    !openvpnSupported.value ||
+    !getSingboxClient()
+  ) {
+    return
+  }
 
   const handle = runStream(
     (signal) => serverStream(StartedService.method.subscribeVPNStatus, {}, signal),

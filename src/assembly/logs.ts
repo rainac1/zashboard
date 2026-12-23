@@ -50,6 +50,7 @@ const createSourceIPMatchers = () => {
 }
 
 let cancel: (() => void) | undefined
+let resetBuffer: (() => void) | undefined
 
 export const initLogs = () => {
   stopLogs()
@@ -62,6 +63,13 @@ export const initLogs = () => {
     logs.value = pending.concat(logs.value).slice(0, logRetentionLimit.value)
     pending = []
   }, 500)
+
+  const reset = () => {
+    pending = []
+    flush.cancel()
+    logs.value = []
+    seq = 1
+  }
 
   const stopWatch = watch(
     () => [sourceIPLabelList.value, activeBackend.value],
@@ -94,14 +102,10 @@ export const initLogs = () => {
 
       flush()
     },
-    () => {
-      pending = []
-      flush.cancel()
-      logs.value = []
-      seq = 1
-    },
+    reset,
   )
 
+  resetBuffer = reset
   cancel = () => {
     stopWatch()
     flush.cancel()
@@ -110,7 +114,8 @@ export const initLogs = () => {
 }
 
 export const clearLogs = async () => {
-  logs.value = []
+  if (resetBuffer) resetBuffer()
+  else logs.value = []
   await driver()
     .logs.clear?.()
     .catch(() => {})
@@ -119,5 +124,6 @@ export const clearLogs = async () => {
 export const stopLogs = () => {
   cancel?.()
   cancel = undefined
+  resetBuffer = undefined
   logs.value = []
 }

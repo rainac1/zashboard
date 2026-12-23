@@ -344,33 +344,35 @@ const BLOB_FLUSH_THRESHOLD = 8 * 1024 * 1024
 const downloads = ref<Record<string, { transferred: number; size: number }>>({})
 const downloadControllers: Record<string, AbortController> = {}
 
-const MEDIA_EXTENSIONS = new Set([
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'svg',
-  'bmp',
-  'pdf',
-  'mp4',
-  'webm',
-  'mov',
-  'mp3',
-  'wav',
-  'ogg',
-  'm4a',
-  'txt',
-  'log',
-  'json',
-])
+const MEDIA_MIME_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  bmp: 'image/bmp',
+  pdf: 'application/pdf',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  txt: 'text/plain;charset=utf-8',
+  log: 'text/plain;charset=utf-8',
+  json: 'application/json;charset=utf-8',
+}
 
 const getExtension = (name: string) => {
   const idx = name.lastIndexOf('.')
   return idx >= 0 ? name.slice(idx + 1).toLowerCase() : ''
 }
 
-const canOpenMedia = (name: string) => MEDIA_EXTENSIONS.has(getExtension(name))
+const getMediaMimeType = (name: string) => MEDIA_MIME_TYPES[getExtension(name)]
+
+const canOpenMedia = (name: string) => Boolean(getMediaMimeType(name))
 
 const canShareFiles = computed(
   () => typeof navigator !== 'undefined' && typeof navigator.share === 'function',
@@ -416,12 +418,16 @@ const download = async (file: TaildropFile, mode: 'save' | 'open' | 'share' = 's
     if (transferred !== size) {
       throw new Error(`incomplete download: ${transferred} of ${size} bytes`)
     }
+    const mimeType = getMediaMimeType(name)
     if (mode === 'open') {
-      const url = URL.createObjectURL(content)
+      const typed = mimeType ? new Blob([content], { type: mimeType }) : content
+      const url = URL.createObjectURL(typed)
       window.open(url, '_blank', 'noopener,noreferrer')
       window.setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME)
     } else if (mode === 'share' && navigator.share) {
-      const sharedFile = new File([content], name, { type: content.type || undefined })
+      const sharedFile = new File([content], name, {
+        type: mimeType || content.type || undefined,
+      })
       if (!navigator.canShare || navigator.canShare({ files: [sharedFile] })) {
         await navigator.share({ files: [sharedFile], title: name })
       } else {
