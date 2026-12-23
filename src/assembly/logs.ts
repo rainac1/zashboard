@@ -69,35 +69,51 @@ export const initLogs = () => {
     { deep: true },
   )
 
-  const subscription = driver().logs.subscribe(logLevel.value, (batch: Log[]) => {
-    for (const data of batch) {
-      if (isPaused.value) {
-        seq++
-        continue
+  const subscription = driver().logs.subscribe(
+    logLevel.value,
+    (batch: Log[]) => {
+      for (const data of batch) {
+        if (isPaused.value) {
+          seq++
+          continue
+        }
+
+        let payload = data.payload
+        for (const [regex, label] of matchers) {
+          payload = payload.replace(regex, label)
+        }
+
+        pending.unshift({
+          ...data,
+          payload,
+          visiblePayload: stripAnsi(payload),
+          time: dayjs().format('HH:mm:ss'),
+          seq: seq++,
+        })
       }
 
-      let payload = data.payload
-      for (const [regex, label] of matchers) {
-        payload = payload.replace(regex, label)
-      }
-
-      pending.unshift({
-        ...data,
-        payload,
-        visiblePayload: stripAnsi(payload),
-        time: dayjs().format('HH:mm:ss'),
-        seq: seq++,
-      })
-    }
-
-    flush()
-  })
+      flush()
+    },
+    () => {
+      pending = []
+      flush.cancel()
+      logs.value = []
+      seq = 1
+    },
+  )
 
   cancel = () => {
     stopWatch()
     flush.cancel()
     subscription.close()
   }
+}
+
+export const clearLogs = async () => {
+  logs.value = []
+  await driver()
+    .logs.clear?.()
+    .catch(() => {})
 }
 
 export const stopLogs = () => {

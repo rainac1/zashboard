@@ -3,6 +3,8 @@ import { useStorage } from '@/composables/use-storage'
 export interface TerminalConfig {
   lightThemeName: string
   darkThemeName: string
+  lightThemeCustom?: string
+  darkThemeCustom?: string
   fontFamily: string
   fontSize: number
   symbolBarAlwaysShow?: boolean

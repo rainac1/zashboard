@@ -94,12 +94,12 @@ export const getUrlFromBackend = (end: {
   return `${end.protocol}://${getHostFromBackend(end)}${end.secondaryPath || ''}`
 }
 
-// sing-box 后端复用顶层连接字段作为 gRPC baseUrl(secondaryPath 留空)。
+// sing-box 后端复用顶层连接字段作为 gRPC baseUrl(兼容 IPv6 与反代子路径)。
 export const getSingboxUrlFromBackend = (
-  end: Pick<Backend, 'type' | 'protocol' | 'host' | 'port'>,
+  end: Pick<Backend, 'type' | 'protocol' | 'host' | 'port' | 'secondaryPath'>,
 ) => {
   if (end.type !== 'singbox' || !end.host) return ''
-  return `${end.protocol}://${end.host}:${end.port}`
+  return getUrlFromBackend(end)
 }
 
 export const getSingboxSecret = (end: Pick<Backend, 'type' | 'password'>) =>

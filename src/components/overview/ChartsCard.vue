@@ -6,8 +6,15 @@
           {{ $t('upload') }}
         </div>
         <div class="flex items-baseline gap-1.5">
-          <span class="text-3xl font-extralight tabular-nums">{{ ulSpeedParts.value }}</span>
-          <span class="text-base-content/60 text-sm">{{ ulSpeedParts.unit }}/s</span>
+          <template v-if="trafficAvailable">
+            <span class="text-3xl font-extralight tabular-nums">{{ ulSpeedParts.value }}</span>
+            <span class="text-base-content/60 text-sm">{{ ulSpeedParts.unit }}/s</span>
+          </template>
+          <span
+            v-else
+            class="text-base-content/50 text-3xl font-extralight"
+            >...</span
+          >
         </div>
         <div class="mt-1 h-14">
           <SparklineChart
@@ -28,8 +35,15 @@
           {{ $t('download') }}
         </div>
         <div class="flex items-baseline gap-1.5">
-          <span class="text-3xl font-extralight tabular-nums">{{ dlSpeedParts.value }}</span>
-          <span class="text-base-content/60 text-sm">{{ dlSpeedParts.unit }}/s</span>
+          <template v-if="trafficAvailable">
+            <span class="text-3xl font-extralight tabular-nums">{{ dlSpeedParts.value }}</span>
+            <span class="text-base-content/60 text-sm">{{ dlSpeedParts.unit }}/s</span>
+          </template>
+          <span
+            v-else
+            class="text-base-content/50 text-3xl font-extralight"
+            >...</span
+          >
         </div>
         <div class="mt-1 h-14">
           <SparklineChart
@@ -50,8 +64,17 @@
         <div class="text-base-content/60 text-xs font-semibold tracking-wider uppercase">
           {{ $t('connections') }}
         </div>
-        <div class="text-3xl font-extralight tabular-nums">
-          {{ connectionCount }}
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-3xl font-extralight tabular-nums">
+            {{ connectionCount }}
+          </span>
+          <span
+            v-if="connectionsIn !== null || connectionsOut !== null"
+            class="text-base-content/50 text-xs tabular-nums"
+          >
+            {{ $t('inboundShort') }} {{ connectionsIn ?? 0 }} / {{ $t('outboundShort') }}
+            {{ connectionsOut ?? 0 }}
+          </span>
         </div>
         <div class="mt-1 h-14">
           <SparklineChart
@@ -77,11 +100,14 @@ import { can } from '@/assembly/backend'
 import { activeConnections, downloadTotal, uploadTotal } from '@/assembly/connections'
 import {
   connectionsHistory,
+  connectionsIn,
+  connectionsOut,
   downloadSpeed,
   downloadSpeedHistory,
   goroutines,
   memory,
   timeSaved,
+  trafficAvailable,
   uploadSpeed,
   uploadSpeedHistory,
 } from '@/assembly/overview'
@@ -107,7 +133,11 @@ const ulSpeedParts = computed(() => splitBytes(uploadSpeed.value))
 const dlSpeedParts = computed(() => splitBytes(downloadSpeed.value))
 const ulTotalStr = computed(() => prettyBytesHelper(uploadTotal.value))
 const dlTotalStr = computed(() => prettyBytesHelper(downloadTotal.value))
-const connectionCount = computed(() => activeConnections.value.length)
+const connectionCount = computed(() =>
+  connectionsIn.value !== null || connectionsOut.value !== null
+    ? (connectionsIn.value ?? 0) + (connectionsOut.value ?? 0)
+    : activeConnections.value.length,
+)
 const memoryStr = computed(() => prettyBytesHelper(memory.value, { binary: true }))
 
 const speedLabelFormatter = (value: number) => {

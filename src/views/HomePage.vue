@@ -22,6 +22,7 @@
           ref="pageRef"
           class="absolute flex h-full w-full flex-col overflow-y-auto"
         >
+          <SingboxStreamBanner />
           <Transition
             :name="pageTransitionName"
             :mode="pageTransitionMode"
@@ -78,12 +79,15 @@
         </template>
       </div>
     </RouterView>
+    <SingboxDeprecatedWarnings />
   </div>
 </template>
 
 <script setup lang="ts">
 import { isBackendAvailable } from '@/assembly/probe'
 import { startBackendSession } from '@/assembly/session'
+import SingboxDeprecatedWarnings from '@/components/common/SingboxDeprecatedWarnings.vue'
+import SingboxStreamBanner from '@/components/common/SingboxStreamBanner.vue'
 import SideBar from '@/components/sidebar/SideBar.vue'
 import { dockTop } from '@/helper/padding-views'
 import { checkUIUpdate } from '@/assembly/version'

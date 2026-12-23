@@ -11,6 +11,7 @@
 import { getSingboxSecret, getSingboxUrlFromBackend } from '@/helper/utils'
 import { activeBackend } from '@/store/setup'
 import type { DescMessage, MessageInitShape, MessageShape } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { GrpcWebSocketStream } from './websocket'
 
 // 生成代码里 StartedService.method.* 描述符的结构子集(避免耦合 DescMethod 的具体联合类型)。
@@ -32,9 +33,10 @@ export const serverStream = <Req extends DescMessage, Res extends DescMessage>(
     // 抛出后由 runStream 退避重试,等待后端就绪。
     if (!backend || !baseUrl) throw new Error('sing-box backend unavailable')
 
-    const queue: MessageShape<Res>[] = []
+    let queue: MessageShape<Res>[] = []
+    let queueHead = 0
     let finished = false
-    let failure: string | null = null
+    let failure: Error | null = null
     let notify: (() => void) | null = null
     const wake = () => {
       notify?.()
@@ -49,14 +51,20 @@ export const serverStream = <Req extends DescMessage, Res extends DescMessage>(
       requestSchema: method.input,
       responseSchema: method.output,
       onMessage: (msg) => {
+        if (signal.aborted || finished) return
         queue.push(msg)
         wake()
       },
       onEnd: (status, error) => {
         finished = true
-        if (error) failure = error
-        else if (status && status.code !== 0)
-          failure = `grpc-status ${status.code}: ${status.message}`
+        if (error) {
+          failure = new Error(error)
+        } else if (status && status.code !== 0) {
+          failure = new ConnectError(
+            status.message || `grpc-status ${status.code}`,
+            status.code as Code,
+          )
+        }
         wake()
       },
     })
@@ -66,6 +74,8 @@ export const serverStream = <Req extends DescMessage, Res extends DescMessage>(
     // GrpcWebSocketStream.close() 不会回调 onEnd,abort 时需自行收尾。
     const onAbort = () => {
       finished = true
+      queue = []
+      queueHead = 0
       stream.close()
       wake()
     }
@@ -73,6 +83,8 @@ export const serverStream = <Req extends DescMessage, Res extends DescMessage>(
 
     const finish = (): IteratorResult<MessageShape<Res>> => {
       signal.removeEventListener('abort', onAbort)
+      queue = []
+      queueHead = 0
       stream.close()
       return { value: undefined, done: true }
     }
@@ -80,10 +92,21 @@ export const serverStream = <Req extends DescMessage, Res extends DescMessage>(
     return {
       async next(): Promise<IteratorResult<MessageShape<Res>>> {
         for (;;) {
-          if (queue.length) return { value: queue.shift()!, done: false }
+          if (signal.aborted) return finish()
+          if (queueHead < queue.length) {
+            const value = queue[queueHead++]
+            if (queueHead === queue.length) {
+              queue = []
+              queueHead = 0
+            } else if (queueHead >= 64 && queueHead * 2 >= queue.length) {
+              queue = queue.slice(queueHead)
+              queueHead = 0
+            }
+            return { value, done: false }
+          }
           if (finished) {
             const result = finish()
-            if (failure && !signal.aborted) throw new Error(failure)
+            if (failure && !signal.aborted) throw failure
             return result
           }
           await new Promise<void>((resolve) => {

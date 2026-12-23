@@ -41,6 +41,7 @@
 </template>
 
 <script setup lang="ts">
+import { driver } from '@/assembly/driver'
 import { useCollapseMotion } from '@/composables/use-collapse-motion'
 import { PROXIES_PARENT_CLASS } from '@/helper/utils'
 import { collapseGroupMap } from '@/store/settings'
@@ -54,7 +55,12 @@ const props = defineProps<{
 const showCollapse = computed({
   get: () => Boolean(props.forceOpen || collapseGroupMap.value[props.name]),
   set(value) {
-    if (!props.forceOpen) collapseGroupMap.value[props.name] = value
+    if (!props.forceOpen) {
+      collapseGroupMap.value[props.name] = value
+      driver()
+        .proxies.setGroupExpand?.(props.name, value)
+        .catch(() => {})
+    }
   },
 })
 

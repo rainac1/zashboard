@@ -163,6 +163,24 @@ export const probeActiveBackend = () => {
   return probe
 }
 
+// 初始探测因瞬态故障失败后，当订阅流重新连上并收到数据时补探一次，
+// 避免 apiVersion / core 永久停留在 unknown，导致按版本门控的能力一直不可用。
+let lastRetryAt = 0
+export const retryProbeIfNeeded = () => {
+  const backend = activeBackend.value
+  if (!backend) return
+  if (
+    backendProbe.value?.uuid === backend.uuid &&
+    (backendProbe.value.status === 'connected' || backendProbe.value.status === 'probing')
+  ) {
+    return
+  }
+  const now = Date.now()
+  if (now - lastRetryAt < 5000) return
+  lastRetryAt = now
+  probeActiveBackend()
+}
+
 const fetchIsCoreUpdateAvailable = async () => {
   const versionNumber = mihomo.value?.[1] ?? version.value
   const { assets } = await fetchWithLocalCache<{ assets: { name: string }[] }>(

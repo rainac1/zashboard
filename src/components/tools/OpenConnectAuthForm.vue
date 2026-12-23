@@ -73,8 +73,8 @@
 import { getSingboxClient } from '@/assembly/tools'
 import type {
   OpenConnectAuthChallenge,
-  OpenConnectAuthForm,
-  OpenConnectAuthFormField,
+  VPNAuthForm,
+  VPNAuthFormField,
 } from '@/gen/daemon/started_service_pb'
 import { showNotification } from '@/helper/notification'
 import { getRequestErrorMessage } from '@/helper/request-error'
@@ -83,10 +83,10 @@ import { nextTick, onMounted, reactive, ref, type ComponentPublicInstance } from
 const props = defineProps<{
   endpointTag: string
   challenge: OpenConnectAuthChallenge
-  form: OpenConnectAuthForm
+  form: VPNAuthForm
 }>()
 
-const initialFieldValue = (field: OpenConnectAuthFormField): string => {
+const initialFieldValue = (field: VPNAuthFormField): string => {
   if (field.kind !== 'select') return field.value
   return field.options.some((option) => option.value === field.value)
     ? field.value

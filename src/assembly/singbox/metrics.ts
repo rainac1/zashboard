@@ -4,6 +4,7 @@ import { subscribeStream } from '@/api/singbox/subscriptions'
 import type { Status } from '@/gen/daemon/started_service_pb'
 import { shallowRef } from 'vue'
 import type { MemorySample, MetricsDriver, Stream, TrafficSample } from '../driver/types'
+import { retryProbeIfNeeded } from '../version'
 
 type StatusListener = (status: Status) => void
 
@@ -20,10 +21,15 @@ const closeSharedStatusStream = () => {
 const ensureSharedStatusStream = () => {
   if (statusHandle) return
 
-  statusHandle = subscribeStream<Status>('status', (status) => {
-    latestStatus = status
-    statusListeners.forEach((listener) => listener(status))
-  })
+  statusHandle = subscribeStream<Status>(
+    'status',
+    (status) => {
+      retryProbeIfNeeded()
+      latestStatus = status
+      statusListeners.forEach((listener) => listener(status))
+    },
+    () => retryProbeIfNeeded(),
+  )
 }
 
 const subscribeSingboxStatus = <T>(map: (status: Status) => T): Stream<T> => {
@@ -56,6 +62,8 @@ export const metricsDriver: MetricsDriver = {
     subscribeSingboxStatus<MemorySample>((status) => ({
       inuse: Number(status.memory),
       goroutines: status.goroutines,
+      connectionsIn: status.connectionsIn,
+      connectionsOut: status.connectionsOut,
     })),
   traffic: () =>
     subscribeSingboxStatus<TrafficSample>((status) => ({
@@ -63,6 +71,7 @@ export const metricsDriver: MetricsDriver = {
       up: Number(status.uplink),
       downTotal: Number(status.downlinkTotal),
       upTotal: Number(status.uplinkTotal),
+      trafficAvailable: status.trafficAvailable,
     })),
   // sing-box 没有 honk 那种用户态运行时快照,能力表也不会点亮该入口。
   fetchRuntimeStats: async () => ({ outbounds: [] }),

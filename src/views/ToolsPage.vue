@@ -27,6 +27,10 @@
           v-else-if="activeTab === TOOLS_TAB_TYPE.openconnect"
           :endpoints="openconnectEndpoints"
         />
+        <VPNPanel
+          v-else-if="activeTab === TOOLS_TAB_TYPE.vpn"
+          :endpoints="vpnEndpoints"
+        />
         <TailscalePanel
           v-else
           :endpoints="tailscaleEndpoints"
@@ -76,6 +80,7 @@
 
 <script setup lang="ts">
 import { can } from '@/assembly/backend'
+import { singboxServiceStarted } from '@/assembly/session'
 import { getSingboxClient, runStream, serverStream } from '@/assembly/tools'
 import CtrlsBar from '@/components/common/CtrlsBar.vue'
 import DialogWrapper from '@/components/common/DialogWrapper.vue'
@@ -86,6 +91,7 @@ import OpenVPNPanel from '@/components/tools/OpenVPNPanel.vue'
 import TailscalePanel from '@/components/tools/TailscalePanel.vue'
 import TerminalPanel from '@/components/tools/TerminalPanel.vue'
 import UsbipPanel from '@/components/tools/UsbipPanel.vue'
+import VPNPanel from '@/components/tools/VPNPanel.vue'
 import { taildropSendSessions } from '@/composables/taildropSend'
 import type { SSHSessionOptions } from '@/composables/tailscaleSSH'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
@@ -96,7 +102,9 @@ import {
   type OpenVPNEndpointStatus,
   type TailscaleEndpointStatus,
   type USBIPServerStatus,
+  type VPNEndpointStatus,
 } from '@/gen/daemon/started_service_pb'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { language } from '@/store/settings'
 import {
   CpuChipIcon,
@@ -112,6 +120,7 @@ import { onBeforeRouteLeave, useRouter, type RouteLocationNormalized } from 'vue
 enum TOOLS_TAB_TYPE {
   network = 'tools',
   usbip = 'usbip',
+  vpn = 'vpn',
   openvpn = 'openvpn',
   openconnect = 'openconnect',
   tailscale = 'tailscale',
@@ -128,6 +137,8 @@ const openconnectSupported = computed(() => can('openconnect'))
 const taildropSupported = computed(() => can('taildrop'))
 
 const tailscaleEndpoints = ref<TailscaleEndpointStatus[]>([])
+const vpnEndpoints = ref<VPNEndpointStatus[]>([])
+const vpnLegacyFallback = ref(false)
 const openvpnEndpoints = ref<OpenVPNEndpointStatus[]>([])
 const openconnectEndpoints = ref<OpenConnectEndpointStatus[]>([])
 const usbipServers = ref<USBIPServerStatus[]>([])
@@ -139,7 +150,7 @@ const usbipServers = ref<USBIPServerStatus[]>([])
 watchEffect((onCleanup) => {
   void language.value
   tailscaleEndpoints.value = []
-  if (!getSingboxClient()) return
+  if (!singboxServiceStarted.value || !getSingboxClient()) return
 
   const handle = runStream(
     (signal) => serverStream(StartedService.method.subscribeTailscaleStatus, {}, signal),
@@ -150,8 +161,38 @@ watchEffect((onCleanup) => {
 
 watchEffect((onCleanup) => {
   void language.value
+  vpnEndpoints.value = []
+  vpnLegacyFallback.value = false
+  if (!singboxServiceStarted.value || !openvpnSupported.value || !getSingboxClient()) return
+
+  const handle = runStream(
+    (signal) => serverStream(StartedService.method.subscribeVPNStatus, {}, signal),
+    (message) => {
+      vpnEndpoints.value = message.endpoints
+      vpnLegacyFallback.value = false
+    },
+    {
+      onError: (err, terminal) => {
+        if (terminal && err instanceof ConnectError && err.code === Code.Unimplemented) {
+          vpnLegacyFallback.value = true
+        }
+      },
+    },
+  )
+  onCleanup(handle.close)
+})
+
+watchEffect((onCleanup) => {
+  void language.value
   openvpnEndpoints.value = []
-  if (!openvpnSupported.value || !getSingboxClient()) return
+  if (
+    !vpnLegacyFallback.value ||
+    !singboxServiceStarted.value ||
+    !openvpnSupported.value ||
+    !getSingboxClient()
+  ) {
+    return
+  }
 
   const handle = runStream(
     (signal) => serverStream(StartedService.method.subscribeOpenVPNStatus, {}, signal),
@@ -163,7 +204,14 @@ watchEffect((onCleanup) => {
 watchEffect((onCleanup) => {
   void language.value
   openconnectEndpoints.value = []
-  if (!openconnectSupported.value || !getSingboxClient()) return
+  if (
+    !vpnLegacyFallback.value ||
+    !singboxServiceStarted.value ||
+    !openconnectSupported.value ||
+    !getSingboxClient()
+  ) {
+    return
+  }
 
   const handle = runStream(
     (signal) => serverStream(StartedService.method.subscribeOpenConnectStatus, {}, signal),
@@ -174,7 +222,7 @@ watchEffect((onCleanup) => {
 
 watchEffect((onCleanup) => {
   usbipServers.value = []
-  if (!usbipSupported.value || !getSingboxClient()) return
+  if (!singboxServiceStarted.value || !usbipSupported.value || !getSingboxClient()) return
 
   const handle = runStream(
     (signal) => serverStream(StartedService.method.subscribeUSBIPServerStatus, {}, signal),
@@ -215,6 +263,14 @@ const openconnectTabCount = computed<string | undefined>(() =>
     : undefined,
 )
 
+const vpnTabCount = computed<string | undefined>(() =>
+  vpnEndpoints.value.some(
+    (endpoint) => endpoint.state === 'auth-pending' || endpoint.state === 'error',
+  )
+    ? '!'
+    : undefined,
+)
+
 const tabOptions = computed<SegmentOption[]>(() => [
   { value: TOOLS_TAB_TYPE.network, label: t(TOOLS_TAB_TYPE.network), icon: WrenchScrewdriverIcon },
   ...(tailscaleEndpoints.value.length > 0
@@ -227,7 +283,17 @@ const tabOptions = computed<SegmentOption[]>(() => [
         },
       ]
     : []),
-  ...(openvpnSupported.value && openvpnEndpoints.value.length > 0
+  ...(vpnEndpoints.value.length > 0
+    ? [
+        {
+          value: TOOLS_TAB_TYPE.vpn,
+          label: t(TOOLS_TAB_TYPE.vpn),
+          icon: ShieldCheckIcon,
+          count: vpnTabCount.value,
+        },
+      ]
+    : []),
+  ...(vpnLegacyFallback.value && openvpnSupported.value && openvpnEndpoints.value.length > 0
     ? [
         {
           value: TOOLS_TAB_TYPE.openvpn,
@@ -237,7 +303,7 @@ const tabOptions = computed<SegmentOption[]>(() => [
         },
       ]
     : []),
-  ...(openconnectSupported.value && openconnectEndpoints.value.length > 0
+  ...(vpnLegacyFallback.value && openconnectSupported.value && openconnectEndpoints.value.length > 0
     ? [
         {
           value: TOOLS_TAB_TYPE.openconnect,

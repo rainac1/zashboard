@@ -195,6 +195,9 @@ import {
   ServerIcon,
 } from '@heroicons/vue/24/outline'
 import type { DaeConnectionRawMessage, DaeFlowStep } from '@/types'
+import { activeBackend } from '@/store/setup'
+import type { Connection as SingboxPbConnection } from '@/gen/daemon/started_service_pb'
+import dayjs from 'dayjs'
 import * as ipaddr from 'ipaddr.js'
 import { last } from 'lodash'
 import { computed, ref, watch } from 'vue'
@@ -341,6 +344,28 @@ const sections = computed(() => {
       const rows = rowsOf(def.keys)
       if (def.id === 'basic') {
         rows.unshift({ label: 'ID', value: conn.id })
+        if (activeBackend.value?.type === 'singbox') {
+          const sb = conn as unknown as SingboxPbConnection
+          if (sb.inbound) rows.push({ label: t('inboundLabel'), value: sb.inbound })
+          if (sb.user && sb.inbound) rows.push({ label: t('username'), value: sb.user })
+          if (sb.ipVersion > 0) rows.push({ label: 'IP', value: `IPv${sb.ipVersion}` })
+          if (sb.processInfo?.processId) {
+            rows.push({ label: 'PID', value: String(sb.processInfo.processId) })
+          }
+          if (sb.processInfo?.userName) {
+            rows.push({ label: t('processUser'), value: sb.processInfo.userName })
+          }
+          if (sb.closedAt > 0n) {
+            rows.push({
+              label: t('closedAt'),
+              value: dayjs(Number(sb.closedAt)).format('YYYY-MM-DD HH:mm:ss'),
+            })
+            const durationMs = Number(sb.closedAt - sb.createdAt)
+            if (durationMs >= 0) {
+              rows.push({ label: t('duration'), value: `${(durationMs / 1000).toFixed(1)} s` })
+            }
+          }
+        }
       }
       return { id: def.id, title: t(def.id), rows }
     })

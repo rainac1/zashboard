@@ -200,7 +200,15 @@ const editForm = ref<Omit<Backend, 'uuid'> | null>(null)
 const isSaving = ref(false)
 
 const reachability = useBackendReachability(editForm)
-const canSave = computed(() => reachability.status.value === 'online' && !isSaving.value)
+const isSingboxForm = computed(() => editForm.value?.type === 'singbox')
+const hasValidTarget = computed(() =>
+  Boolean(editForm.value?.protocol && editForm.value?.host && editForm.value?.port),
+)
+const canSave = computed(
+  () =>
+    !isSaving.value &&
+    (reachability.status.value === 'online' || (isSingboxForm.value && hasValidTarget.value)),
+)
 
 watch(
   () => (view.value?.mode === 'edit' ? `edit:${view.value.uuid}` : (view.value?.mode ?? '')),
@@ -301,9 +309,14 @@ const handleSave = async () => {
     if (!result.ok) {
       if (result.kind === 'unauthorized') {
         showNotification({ content: t('diagnosisUnauthorized'), type: 'alert-error' })
+        reachability.retry()
+        return
       }
-      reachability.retry()
-      return
+      if (!isSingboxForm.value) {
+        reachability.retry()
+        return
+      }
+      showNotification({ content: t('savedOfflineBackendWarning'), type: 'alert-warning' })
     }
 
     if (current.mode === 'create') {

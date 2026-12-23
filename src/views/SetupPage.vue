@@ -63,7 +63,7 @@ import LanguageSelect from '@/components/settings/general/LanguageSelect.vue'
 import { ROUTE_NAME } from '@/constant'
 import { syncSettingsFromCore } from '@/helper/auto-import-settings'
 import { useBackendReachability } from '@/composables/use-backend-reachability'
-import { describeProbeFailure } from '@/helper/connectivity'
+import { describeProbeFailure, isLoopbackHost } from '@/helper/connectivity'
 import { showNotification } from '@/helper/notification'
 import { getBackendFromUrl, getBackendProbeUrl, getOriginBackend } from '@/helper/utils'
 import router from '@/router'
@@ -113,11 +113,7 @@ const handleSubmit = async (setupForm: SetupForm) => {
 
   detectController?.abort()
 
-  if (
-    window.location.protocol === 'https:' &&
-    protocol === 'http' &&
-    !['::1', '0.0.0.0', '127.0.0.1', 'localhost'].includes(host)
-  ) {
+  if (window.location.protocol === 'https:' && protocol === 'http' && !isLoopbackHost(host)) {
     showNotification({ content: 'protocolTips' })
   }
 
@@ -179,6 +175,11 @@ const autoDetect = async (candidates: SetupForm[]) => {
 if (urlBackend) {
   handleSubmit(urlBackend)
 } else if (backendList.value.length === 0) {
-  autoDetect(originBackend ? [originBackend, defaultForm] : [defaultForm])
+  const candidates: SetupForm[] = []
+  if (originBackend) {
+    candidates.push(originBackend, { ...originBackend, type: 'singbox' as BackendType })
+  }
+  candidates.push(defaultForm)
+  autoDetect(candidates)
 }
 </script>

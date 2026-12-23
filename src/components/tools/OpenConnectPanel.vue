@@ -114,9 +114,9 @@ import { getSingboxClient } from '@/assembly/tools'
 import OpenConnectAuthForm from '@/components/tools/OpenConnectAuthForm.vue'
 import type {
   OpenConnectAuthChallenge,
-  OpenConnectAuthForm as OpenConnectAuthFormModel,
   OpenConnectEndpointStatus,
   OpenConnectTunnelInfo,
+  VPNAuthForm as OpenConnectAuthFormModel,
 } from '@/gen/daemon/started_service_pb'
 import { showNotification } from '@/helper/notification'
 import { getRequestErrorMessage } from '@/helper/request-error'

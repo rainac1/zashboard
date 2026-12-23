@@ -49,6 +49,10 @@ export const initConnections = () => {
       uploadTotal.value = payload.uploadTotal
     }
 
+    if (payload.reset) {
+      previousMap = new Map()
+    }
+
     const currentMap = new Map<string, Connection>()
     const active = payload.connections.map((raw) => {
       const connection = raw as Connection

@@ -35,6 +35,7 @@ const nodeToProxy = (item: GroupItem): Proxy => {
 
 let groups = new Map<string, Group>()
 let outbounds = new Map<string, GroupItem>()
+const pendingSelections = new Map<string, string>()
 let handles: StreamHandle[] = []
 let sessionKey = ''
 let ready: Promise<void> | null = null
@@ -170,7 +171,7 @@ const buildPayload = (): ProxiesPayload => {
     proxies[group.tag] = {
       name: group.tag,
       type: group.type,
-      now: group.selected,
+      now: pendingSelections.get(group.tag) ?? group.selected,
       all: group.items.map((i) => i.tag),
       selectable: group.selectable,
       history: [],
@@ -178,11 +179,13 @@ const buildPayload = (): ProxiesPayload => {
       icon: '',
     }
   }
-  // 4) 把组内 items 的延迟回填到叶子节点(绝不动带 all 的组条目)
+  // 4) 把组内 items 的延迟回填到叶子节点(绝不动带 all 的组条目)。
+  // 与 collectStamps 保持一致：组快照是权威来源，包括 urlTestDelay === 0(失败时内核删除历史)，
+  // 避免 outbounds 流里遗留的旧正延迟在测速失败后继续显示。
   for (const group of groups.values()) {
     for (const item of group.items) {
       const node = proxies[item.tag]
-      if (node && !node.all?.length && item.urlTestDelay > 0) {
+      if (node && !node.all?.length) {
         node.history = getHistoryFromItem(item)
       }
     }
@@ -223,6 +226,7 @@ const stop = () => {
   closeStreams()
   groups = new Map()
   outbounds = new Map()
+  pendingSelections.clear()
 }
 
 const ensureSession = () => {
@@ -254,7 +258,15 @@ const ensureSession = () => {
         return
       }
       groups = new Map()
-      for (const g of msg.group) groups.set(g.tag, g)
+      for (const g of msg.group) {
+        groups.set(g.tag, g)
+        if (pendingSelections.get(g.tag) === g.selected) {
+          pendingSelections.delete(g.tag)
+        }
+      }
+      pendingSelections.forEach((_selected, tag) => {
+        if (!groups.has(tag)) pendingSelections.delete(tag)
+      })
       applyPayload()
       if (!resolved) {
         resolved = true
@@ -356,15 +368,20 @@ export const proxiesDriver: ProxiesDriver = {
 
     await client.selectOutbound({ groupTag: group, outboundTag: name })
 
-    // 乐观更新,流随后会确认
-    const target = groups.get(group)
-    if (target) {
-      target.selected = name
+    // 乐观更新(不直接修改共享 protobuf 对象),流随后会确认
+    if (groups.has(group)) {
+      pendingSelections.set(group, name)
       applyPayload()
     }
   },
 
   clearFixed: async () => {},
+
+  setGroupExpand: async (group, isExpand) => {
+    const client = getSingboxClient()?.client
+    if (!client) return
+    await client.setGroupExpand({ groupTag: group, isExpand })
+  },
 
   // sing-box API 支持直接测试单个 outbound;节点卡片传节点自身的 tag。
   testNode: async (name, _url, timeout) => {

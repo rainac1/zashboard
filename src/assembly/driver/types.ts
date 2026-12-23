@@ -40,6 +40,7 @@ export interface ConnectionsPayload {
   closed?: ConnectionRawMessage[]
   downloadTotal?: number
   uploadTotal?: number
+  reset?: boolean
 }
 
 export interface TrafficSample {
@@ -47,12 +48,15 @@ export interface TrafficSample {
   up: number
   downTotal?: number
   upTotal?: number
+  trafficAvailable?: boolean
 }
 
 export interface MemorySample {
   inuse: number
-  // sing-box 的 Status 流附带 goroutine 数;clash / dae 无此字段。
+  // sing-box 的 Status 流附带 goroutine 数与连接计数;clash / dae 无此字段。
   goroutines?: number
+  connectionsIn?: number
+  connectionsOut?: number
 }
 
 export interface HistorySample {
@@ -131,6 +135,7 @@ export interface ProxiesDriver {
   fetch(): Promise<ProxiesPayload>
   select(group: string, name: string): Promise<void>
   clearFixed(group: string): Promise<void>
+  setGroupExpand?(group: string, isExpand: boolean): Promise<void>
   testNode(name: string, url: string, timeout: number): Promise<number>
   testProviderNode(provider: string, name: string, url: string, timeout: number): Promise<number>
   testGroup(group: string, url: string, timeout: number): Promise<Record<string, number>>
@@ -158,7 +163,8 @@ export interface ConfigDriver {
 }
 
 export interface LogsDriver {
-  subscribe(level: string, onBatch: (logs: Log[]) => void): Subscription
+  subscribe(level: string, onBatch: (logs: Log[]) => void, onReset?: () => void): Subscription
+  clear?(): Promise<void>
 }
 
 export interface ConnectionsDriver {

@@ -55,6 +55,7 @@
             <button
               v-if="!nqRunning"
               class="btn btn-neutral btn-sm ml-auto"
+              :disabled="!hasClient"
               @click="startNetworkQuality"
             >
               {{ $t('startTest') }}
@@ -203,6 +204,7 @@
             <button
               v-if="!stunRunning"
               class="btn btn-neutral btn-sm ml-auto"
+              :disabled="!hasClient"
               @click="startStun"
             >
               {{ $t('startTest') }}
@@ -383,6 +385,7 @@ const AccuracyBadge = defineComponent({
 })
 
 const client = () => getSingboxClient()
+const hasClient = computed(() => Boolean(getSingboxClient()))
 const outboundEntries = computed(() =>
   Object.values(proxyMap.value).map((proxy) => ({
     tag: proxy.name,
@@ -457,11 +460,17 @@ const toneBadge = (tone: Tone): string =>
 
 // NAT mapping and filtering use different enum offsets in sing-box.
 const natMappingDescription = (v: number): string =>
-  ({ 2: 'Endpoint Independent', 3: 'Address Dependent', 4: 'Address and Port Dependent' })[v] ??
-  'Unknown'
+  ({
+    2: t('natEndpointIndependent'),
+    3: t('natAddressDependent'),
+    4: t('natAddressAndPortDependent'),
+  })[v] ?? t('unknown')
 const natFilteringDescription = (v: number): string =>
-  ({ 1: 'Endpoint Independent', 2: 'Address Dependent', 3: 'Address and Port Dependent' })[v] ??
-  'Unknown'
+  ({
+    1: t('natEndpointIndependent'),
+    2: t('natAddressDependent'),
+    3: t('natAddressAndPortDependent'),
+  })[v] ?? t('unknown')
 const natMappingTone = (v: number): Tone =>
   (({ 2: 'good', 3: 'medium', 4: 'bad' }) as Record<number, Tone>)[v] ?? 'neutral'
 const natFilteringTone = (v: number): Tone =>
@@ -560,8 +569,9 @@ const startNetworkQuality = async () => {
       if (update.isFinal) break
     }
   } catch (e) {
-    if (!nqController.signal.aborted) nqError.value = getRequestErrorMessage(e)
+    if (!nqController?.signal.aborted) nqError.value = getRequestErrorMessage(e)
   } finally {
+    nqController = null
     nqRunning.value = false
   }
 }
@@ -596,8 +606,9 @@ const startStun = async () => {
       if (update.isFinal) break
     }
   } catch (e) {
-    if (!stunController.signal.aborted) stunError.value = getRequestErrorMessage(e)
+    if (!stunController?.signal.aborted) stunError.value = getRequestErrorMessage(e)
   } finally {
+    stunController = null
     stunRunning.value = false
   }
 }

@@ -30,6 +30,9 @@ const makeInitValue = (): HistoryPoint[] => {
 
 export const memory = ref<number>(0)
 export const goroutines = ref<number>(0)
+export const trafficAvailable = ref(true)
+export const connectionsIn = ref<number | null>(null)
+export const connectionsOut = ref<number | null>(null)
 export const memoryHistory = ref(makeInitValue())
 export const connectionsHistory = ref(makeInitValue())
 
@@ -76,18 +79,25 @@ export const initSatistic = () => {
       if (!data) return
       const timestamp = Date.now().valueOf()
 
-      if (data.inuse === 0) {
+      if (data.inuse === 0 && !data.goroutines) {
         return
       }
 
       memory.value = data.inuse
       goroutines.value = data.goroutines ?? 0
+      const hasStatusConns = data.connectionsIn != null || data.connectionsOut != null
+      connectionsIn.value = data.connectionsIn ?? null
+      connectionsOut.value = data.connectionsOut ?? null
+      const connCount = hasStatusConns
+        ? (data.connectionsIn ?? 0) + (data.connectionsOut ?? 0)
+        : activeConnections.value.length
+
       memoryHistory.value.push({
         value: [timestamp, data.inuse],
         name: timestamp,
       })
       connectionsHistory.value.push({
-        value: [timestamp, activeConnections.value.length],
+        value: [timestamp, connCount],
         name: timestamp,
       })
 
@@ -106,6 +116,7 @@ export const initSatistic = () => {
 
       downloadSpeed.value = data.down
       uploadSpeed.value = data.up
+      trafficAvailable.value = data.trafficAvailable ?? true
       // sing-box 的总量随统计流下发;clash 的总量由连接 WS 消息携带,
       // 在 assembly/connections 写入,此处字段缺失时不覆盖。
       if (data.downTotal != null && data.upTotal != null) {
@@ -140,6 +151,9 @@ export const stopSatistic = () => {
   cancel = undefined
   memory.value = 0
   goroutines.value = 0
+  trafficAvailable.value = true
+  connectionsIn.value = null
+  connectionsOut.value = null
   downloadSpeed.value = 0
   uploadSpeed.value = 0
   downloadSpeedHistory.value = makeInitValue()

@@ -36,6 +36,9 @@ import { CountUp } from 'countup.js'
 import dayjs from 'dayjs'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 const { showTip } = useTooltip()
 const handlerHistoryTip = (e: Event) => {
   const history = getHistoryByName(props.name ?? '', props.groupName)
@@ -51,7 +54,7 @@ const handlerHistoryTip = (e: Event) => {
     const latency = document.createElement('div')
 
     time.textContent = dayjs(item.time).format('YYYY-MM-DD HH:mm:ss')
-    latency.textContent = item.delay + 'ms'
+    latency.textContent = item.delay > 0 ? item.delay + 'ms' : t('testFailed')
     latency.className = getColorForLatency(item.delay)
 
     itemDiv.classList.add('flex', 'items-center', 'gap-2')
@@ -88,11 +91,26 @@ const createCountUp = (el: HTMLElement) => {
 }
 
 watch(
+  () => [props.name, props.groupName],
+  () => {
+    countUp = null
+    shownLatency = latency.value
+  },
+)
+
+watch(
   latencyRef,
   (el) => {
     countUp = null
 
-    if (!el || latency.value === shownLatency) return
+    if (!el) {
+      shownLatency = NOT_CONNECTED
+      return
+    }
+    if (latency.value === shownLatency || shownLatency === NOT_CONNECTED) {
+      shownLatency = latency.value
+      return
+    }
 
     createCountUp(el).update(latency.value)
     shownLatency = latency.value
@@ -101,9 +119,17 @@ watch(
 )
 
 watch(latency, (value) => {
+  if (!value || value === NOT_CONNECTED) {
+    shownLatency = NOT_CONNECTED
+    return
+  }
+
   const el = latencyRef.value
 
-  if (!el) return
+  if (!el) {
+    shownLatency = value
+    return
+  }
 
   const instance = countUp ?? createCountUp(el)
 

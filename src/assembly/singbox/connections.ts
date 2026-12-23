@@ -3,6 +3,7 @@
 // 瞬时速率由 assembly/connections 的门面按访问器 diff 求得,这里只负责活跃表与
 // 「本拍新关闭」增量。
 import { getSingboxClient } from '@/api/singbox/client'
+import { createBatcher } from '@/api/singbox/streams'
 import { subscribeStream } from '@/api/singbox/subscriptions'
 import { PROXY_TYPE } from '@/constant'
 import {
@@ -16,20 +17,23 @@ import type { ConnectionAccessor, ConnectionsPayload, Stream } from '../driver/t
 
 const asSingbox = (connection: Connection) => connection as PbConnection
 
-// 拆分 "ip:port" / "[ipv6]:port"
+// 拆分 "ip:port" / "[ipv6]:port"，兼容无端口的裸 IPv6 地址。
 const splitHostPort = (value: string): [string, string] => {
   if (!value) return ['', '']
-  const idx = value.lastIndexOf(':')
-  if (idx === -1) return [value, '']
-
-  let host = value.slice(0, idx)
-  const port = value.slice(idx + 1)
-
-  if (host.startsWith('[') && host.endsWith(']')) {
-    host = host.slice(1, -1)
+  if (value.startsWith('[')) {
+    const closeBracket = value.indexOf(']')
+    if (closeBracket === -1) return [value, '']
+    const host = value.slice(1, closeBracket)
+    const rest = value.slice(closeBracket + 1)
+    return rest.startsWith(':') ? [host, rest.slice(1)] : [host, '']
   }
 
-  return [host, port]
+  const firstColon = value.indexOf(':')
+  if (firstColon === -1) return [value, '']
+  const lastColon = value.lastIndexOf(':')
+  if (firstColon !== lastColon) return [value, '']
+
+  return [value.slice(0, lastColon), value.slice(lastColon + 1)]
 }
 
 const getNetwork = (c: PbConnection) => {
@@ -69,6 +73,7 @@ export const connectionAccessor: ConnectionAccessor = {
     const [, destinationPort] = splitHostPort(c.destination)
     const host = getHostname(c)
 
+    if (!destinationPort) return host
     if (host.includes(':')) {
       return `[${host}]:${destinationPort}`
     }
@@ -107,7 +112,7 @@ export const subscribeConnections = (): Stream<ConnectionsPayload> => {
   const conns = new Map<string, Connection>()
   // 本窗口新关闭的连接,emit 时随快照一并产出。
   let newlyClosed: Connection[] = []
-  let timer: ReturnType<typeof setTimeout> | null = null
+  let pendingReset = false
 
   // 把一个连接归入「本拍新关闭」并从活跃表移除。NEW/UPDATE/CLOSED 任意事件携带的连接,只要
   // closedAt > 0(初始快照里夹带的历史已关闭连接、或最终关闭快照)都走这里,避免遗留在活跃表。
@@ -117,65 +122,66 @@ export const subscribeConnections = (): Stream<ConnectionsPayload> => {
     if (c) newlyClosed.push(c as Connection)
   }
 
-  const emit = () => {
-    timer = null
-    data.value = {
-      connections: Array.from(conns.values()),
-      closed: newlyClosed,
-    }
-    newlyClosed = []
-  }
-  const scheduleEmit = () => {
-    if (timer) return
-    timer = setTimeout(emit, 100)
-  }
-
-  const handle = subscribeStream<ConnectionEvents>('connections', (msg) => {
-    if (msg.reset) {
-      conns.clear()
-    }
-    for (const event of msg.events) {
-      switch (event.type) {
-        case ConnectionEventType.CONNECTION_EVENT_NEW:
-          // 初始快照可能把已关闭连接也当 NEW 下发(closedAt > 0),这类不进活跃表,直接归 closed。
-          if (event.connection) {
-            if (event.connection.closedAt > 0n) close(event.id, event.connection)
-            else conns.set(event.id, event.connection as Connection)
-          }
-          break
-        case ConnectionEventType.CONNECTION_EVENT_UPDATE: {
-          if (event.connection) {
-            if (event.connection.closedAt > 0n) close(event.id, event.connection)
-            else conns.set(event.id, event.connection as Connection)
-          } else {
-            // 仅 delta:沿用上次的连接,累加总量 —— 门面按访问器 diff 求瞬时速率。
-            const prev = conns.get(event.id)
-            if (prev) {
-              const s = asSingbox(prev)
-              conns.set(event.id, {
-                ...prev,
-                uplinkTotal: s.uplinkTotal + event.uplinkDelta,
-                downlinkTotal: s.downlinkTotal + event.downlinkDelta,
-              } as Connection)
+  const batcher = createBatcher<ConnectionEvents>((batch) => {
+    for (const msg of batch) {
+      if (msg.reset) {
+        conns.clear()
+        newlyClosed = []
+        pendingReset = true
+      }
+      for (const event of msg.events) {
+        switch (event.type) {
+          case ConnectionEventType.CONNECTION_EVENT_NEW:
+            // 初始快照可能把已关闭连接也当 NEW 下发(closedAt > 0),这类不进活跃表,直接归 closed。
+            if (event.connection) {
+              if (event.connection.closedAt > 0n) close(event.id, event.connection)
+              else conns.set(event.id, event.connection as Connection)
             }
+            break
+          case ConnectionEventType.CONNECTION_EVENT_UPDATE: {
+            if (event.connection) {
+              if (event.connection.closedAt > 0n) close(event.id, event.connection)
+              else conns.set(event.id, event.connection as Connection)
+            } else {
+              // 仅 delta:沿用上次的连接,累加总量 —— 门面按访问器 diff 求瞬时速率。
+              const prev = conns.get(event.id)
+              if (prev) {
+                const s = asSingbox(prev)
+                conns.set(event.id, {
+                  ...prev,
+                  uplinkTotal: s.uplinkTotal + event.uplinkDelta,
+                  downlinkTotal: s.downlinkTotal + event.downlinkDelta,
+                } as Connection)
+              }
+            }
+            break
           }
-          break
-        }
-        case ConnectionEventType.CONNECTION_EVENT_CLOSED: {
-          // CLOSED 可能带最终连接快照(最终流量、closedAt);否则回退到活跃表内现有数据。
-          // 同窗口内 NEW+CLOSED 的短连接也能在此被收入 closed,不丢失。
-          close(event.id, event.connection)
-          break
+          case ConnectionEventType.CONNECTION_EVENT_CLOSED: {
+            // CLOSED 可能带最终连接快照(最终流量、closedAt);否则回退到活跃表内现有数据。
+            // 同窗口内 NEW+CLOSED 的短连接也能在此被收入 closed,不丢失。
+            close(event.id, event.connection)
+            break
+          }
         }
       }
     }
-    scheduleEmit()
+    data.value = {
+      connections: Array.from(conns.values()),
+      closed: newlyClosed,
+      reset: pendingReset,
+    }
+    newlyClosed = []
+    pendingReset = false
+  })
+
+  const handle = subscribeStream<ConnectionEvents>('connections', (msg) => {
+    batcher.push(msg)
   })
 
   return {
     data,
     close: () => {
-      if (timer) clearTimeout(timer)
+      batcher.clear()
       handle.close()
     },
   }

@@ -29,10 +29,13 @@ const FINISH_SEND = new Uint8Array([1]) as Uint8Array<ArrayBuffer>
 
 export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessage> {
   private socket: WebSocket | null = null
-  private buffer = new Uint8Array(0)
+  private chunks: Uint8Array[] = []
+  private chunkHead = 0
+  private bufferedBytes = 0
   private pendingSends: Uint8Array<ArrayBuffer>[] = []
   private opened = false
   private ended = false
+  private hadError = false
   private headersSeen = false
   private status: GrpcStatus | null = null
 
@@ -66,13 +69,17 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
       this.receive(new Uint8Array(event.data as ArrayBuffer))
     }
     socket.onerror = () => {
-      this.end(null, 'websocket connection failed')
+      // Wait for onclose so close code/reason aren't swallowed.
+      this.hadError = true
     }
     socket.onclose = (event) => {
       if (this.status) {
         this.end(this.status)
       } else {
-        this.end(null, event.reason || 'websocket closed unexpectedly')
+        const fallback = this.hadError
+          ? 'websocket connection failed'
+          : 'websocket closed unexpectedly'
+        this.end(null, event.reason || (event.code ? `${fallback} (${event.code})` : fallback))
       }
     }
   }
@@ -99,6 +106,10 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
 
   close() {
     this.ended = true
+    this.pendingSends = []
+    this.chunks = []
+    this.chunkHead = 0
+    this.bufferedBytes = 0
     this.socket?.close()
   }
 
@@ -120,31 +131,81 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
       return
     }
     this.ended = true
+    this.pendingSends = []
+    this.chunks = []
+    this.chunkHead = 0
+    this.bufferedBytes = 0
     this.socket?.close()
     this.options.onEnd(status, error)
+  }
+
+  private peekByte(offset: number): number {
+    let remaining = offset
+    let i = 0
+    let pos = this.chunkHead
+    while (i < this.chunks.length) {
+      const avail = this.chunks[i].length - pos
+      if (remaining < avail) return this.chunks[i][pos + remaining]
+      remaining -= avail
+      i++
+      pos = 0
+    }
+    return 0
+  }
+
+  private readBytes(count: number): Uint8Array {
+    if (count === 0) return new Uint8Array(0)
+    const first = this.chunks[0]
+    const firstAvail = first.length - this.chunkHead
+    if (firstAvail >= count) {
+      const slice = first.subarray(this.chunkHead, this.chunkHead + count)
+      this.chunkHead += count
+      this.bufferedBytes -= count
+      if (this.chunkHead === first.length) {
+        this.chunks.shift()
+        this.chunkHead = 0
+      }
+      return slice
+    }
+    const out = new Uint8Array(count)
+    let written = 0
+    while (written < count) {
+      const head = this.chunks[0]
+      const avail = head.length - this.chunkHead
+      const take = Math.min(avail, count - written)
+      out.set(head.subarray(this.chunkHead, this.chunkHead + take), written)
+      written += take
+      this.chunkHead += take
+      this.bufferedBytes -= take
+      if (this.chunkHead === head.length) {
+        this.chunks.shift()
+        this.chunkHead = 0
+      }
+    }
+    return out
   }
 
   private receive(chunk: Uint8Array) {
     if (this.ended) {
       return
     }
-    const merged = new Uint8Array(this.buffer.length + chunk.length)
-    merged.set(this.buffer)
-    merged.set(chunk, this.buffer.length)
-    this.buffer = merged
-    while (this.buffer.length >= 5) {
-      const flag = this.buffer[0]
+    if (chunk.length > 0) {
+      this.chunks.push(chunk)
+      this.bufferedBytes += chunk.length
+    }
+    while (this.bufferedBytes >= 5) {
+      const flag = this.peekByte(0)
       const length =
-        ((this.buffer[1] << 24) |
-          (this.buffer[2] << 16) |
-          (this.buffer[3] << 8) |
-          this.buffer[4]) >>>
+        ((this.peekByte(1) << 24) |
+          (this.peekByte(2) << 16) |
+          (this.peekByte(3) << 8) |
+          this.peekByte(4)) >>>
         0
-      if (this.buffer.length < 5 + length) {
+      if (this.bufferedBytes < 5 + length) {
         return
       }
-      const body = this.buffer.slice(5, 5 + length)
-      this.buffer = this.buffer.slice(5 + length)
+      this.readBytes(5)
+      const body = this.readBytes(length)
       if ((flag & 0x80) !== 0) {
         this.receiveMetadata(body)
       } else {

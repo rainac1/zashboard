@@ -30,13 +30,36 @@
 
     <StyleSettings />
     <GeneralSettings />
+
+    <div
+      v-if="activeBackend?.type === 'singbox'"
+      class="mt-3"
+    >
+      <div class="settings-section-label">{{ $t('terminal') }}</div>
+      <div class="settings-grid">
+        <div class="setting-item">
+          <div class="setting-item-label">{{ $t('terminalSettings') }}</div>
+          <button
+            class="btn btn-sm"
+            @click="terminalSettingsOpen = true"
+          >
+            {{ $t('customize') }}
+          </button>
+        </div>
+      </div>
+      <TerminalSettingsDialog v-model="terminalSettingsOpen" />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { isUIUpdateAvailable, zashboardVersion } from '@/assembly/version'
+import TerminalSettingsDialog from '@/components/tools/TerminalSettingsDialog.vue'
+import { activeBackend } from '@/store/setup'
+import { ref } from 'vue'
 import GeneralSettings from './GeneralSettings.vue'
 import StyleSettings from './StyleSettings.vue'
 
 const commitId = __COMMIT_ID__
+const terminalSettingsOpen = ref(false)
 </script>

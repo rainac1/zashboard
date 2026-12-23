@@ -414,7 +414,21 @@ const fallbackTheme = (isDark: boolean): ITheme => {
 export const themesForScheme = (isDark: boolean): TerminalThemeEntry[] =>
   TERMINAL_THEMES.filter((entry) => entry.isDark === isDark)
 
+export const parseCustomTheme = (json?: string): ITheme | null => {
+  const trimmed = json?.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return parsed as ITheme
+  } catch {
+    return null
+  }
+}
+
 export const resolveTheme = (config: TerminalConfig, isDark: boolean): ITheme => {
+  const custom = parseCustomTheme(isDark ? config.darkThemeCustom : config.lightThemeCustom)
+  if (custom) return custom
   const name = isDark ? config.darkThemeName : config.lightThemeName
   return TERMINAL_THEMES.find((entry) => entry.name === name)?.theme ?? fallbackTheme(isDark)
 }

@@ -1,12 +1,14 @@
 import { can } from '@/assembly/backend'
-import { initLogs, isPaused, logLevel, logs, supportedLogLevels } from '@/assembly/logs'
+import { clearLogs, initLogs, isPaused, logLevel, logs, supportedLogLevels } from '@/assembly/logs'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { useTooltip } from '@/composables/use-tooltip'
 import { LIST_DISPLAY_STYLE, LOG_LEVEL, SEARCH_HISTORY_LIMIT } from '@/constant'
+import { showNotification } from '@/helper/notification'
 import { logFilter, logFilterEnabled, logFilterRegex, logTypeFilter } from '@/store/logs'
 import { logDisplayStyle, logRetentionLimit, logSearchHistory } from '@/store/settings'
 import {
   ArrowDownTrayIcon,
+  ClipboardDocumentIcon,
   LinkIcon,
   LinkSlashIcon,
   PauseIcon,
@@ -77,24 +79,31 @@ export default defineComponent({
       }
     })
 
+    const formatLogsText = () =>
+      logs.value
+        .map((log) =>
+          [
+            log.seq.toString().padEnd(5, ' '),
+            log.time,
+            log.type.padEnd(7, ' '),
+            log.visiblePayload,
+          ].join('\t'),
+        )
+        .join('\n')
+
+    const copyAllLogs = async () => {
+      try {
+        await navigator.clipboard.writeText(formatLogsText())
+        showNotification({ content: 'copySuccess', type: 'alert-success', timeout: 2000 })
+      } catch {
+        showNotification({ content: 'saveFailed', type: 'alert-error', timeout: 2000 })
+      }
+    }
+
     const downloadAllLogs = () => {
-      const blob = new Blob(
-        [
-          logs.value
-            .map((log) =>
-              [
-                log.seq.toString().padEnd(5, ' '),
-                log.time,
-                log.type.padEnd(7, ' '),
-                log.payload,
-              ].join('\t'),
-            )
-            .join('\n'),
-        ],
-        {
-          type: 'text/plain',
-        },
-      )
+      const blob = new Blob([formatLogsText()], {
+        type: 'text/plain',
+      })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -224,7 +233,15 @@ export default defineComponent({
           {settingsModal}
           <button
             class="btn btn-circle btn-sm"
+            onClick={() => void copyAllLogs()}
+            title={t('copy')}
+          >
+            <ClipboardDocumentIcon class="h-4 w-4" />
+          </button>
+          <button
+            class="btn btn-circle btn-sm"
             onClick={downloadAllLogs}
+            title={t('download')}
           >
             <ArrowDownTrayIcon class="h-4 w-4" />
           </button>
@@ -254,7 +271,7 @@ export default defineComponent({
           </button>
           <button
             class="btn btn-circle btn-sm"
-            onClick={() => (logs.value = [])}
+            onClick={() => void clearLogs()}
           >
             <XMarkIcon class="h-4 w-4" />
           </button>

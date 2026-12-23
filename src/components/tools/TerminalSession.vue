@@ -77,6 +77,7 @@ import {
   TailscaleSSHClientMessageSchema,
   TailscaleSSHServerMessageSchema,
 } from '@/gen/daemon/started_service_pb'
+import { showNotification } from '@/helper/notification'
 import { getSingboxSecret, getSingboxUrlFromBackend } from '@/helper/utils'
 import { activeBackend } from '@/store/setup'
 import { FitAddon } from '@xterm/addon-fit'
@@ -199,7 +200,13 @@ const handlePaste = () => {
     (text) => {
       if (text) terminal?.paste(text)
     },
-    () => {},
+    (error: unknown) => {
+      showNotification({
+        content: error instanceof Error ? error.message : t('pasteFailed'),
+        type: 'alert-error',
+        timeout: 3000,
+      })
+    },
   )
   modifiers.value = consumeArmed(modifiers.value)
   terminal?.focus()

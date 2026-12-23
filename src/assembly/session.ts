@@ -10,11 +10,23 @@ import { initSatistic, stopSatistic } from './overview'
 import { fetchProxies } from './proxies'
 import { fetchRules } from './rules'
 import { probeActiveBackend } from './version'
+import { startSingboxServiceStatus } from './singbox/system'
+
+export { streamOutages, type StreamOutage } from '@/api/singbox/subscriptions'
+export {
+  deprecatedWarningsDismissed,
+  disableDeprecatedWarnings,
+  dismissDeprecatedWarnings,
+  singboxDeprecatedWarnings,
+  singboxServiceStarted,
+  singboxServiceStatus,
+} from './singbox/system'
 
 const EVENT_DEBOUNCE = 400
 
 let events: { close: () => void } | undefined
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let previousReset: (() => void) | undefined
 
 const scheduleRefresh = () => {
   clearTimeout(refreshTimer)
@@ -49,7 +61,10 @@ export const startBackendSession = async () => {
   stopLogs()
   stopSatistic()
   stopEvents()
-  driver().reset?.()
+  previousReset?.()
+  const currentDriver = driver()
+  if (currentDriver.reset !== previousReset) currentDriver.reset?.()
+  previousReset = currentDriver.reset
 
   if (!activeBackend.value) {
     probeActiveBackend()
@@ -65,6 +80,10 @@ export const startBackendSession = async () => {
   initLogs()
   initSatistic()
   initEvents()
+
+  if (activeBackend.value.type === 'singbox') {
+    startSingboxServiceStatus()
+  }
 
   if (activeBackend.value.type === 'dae') {
     fetchDaeRuntime().catch(() => {})

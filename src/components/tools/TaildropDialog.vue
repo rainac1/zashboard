@@ -97,10 +97,26 @@
               </button>
             </template>
             <button
-              v-else
+              v-if="!downloads[file.name] && canOpenMedia(file.name)"
+              class="text-base-content/40 hover:text-primary shrink-0 transition-colors"
+              :title="$t('openFile')"
+              @click="download(file, 'open')"
+            >
+              <ArrowTopRightOnSquareIcon class="h-5 w-5" />
+            </button>
+            <button
+              v-if="!downloads[file.name] && canShareFiles"
+              class="text-base-content/40 hover:text-primary shrink-0 transition-colors"
+              :title="$t('share')"
+              @click="download(file, 'share')"
+            >
+              <ShareIcon class="h-5 w-5" />
+            </button>
+            <button
+              v-if="!downloads[file.name]"
               class="text-base-content/40 hover:text-primary shrink-0 transition-colors"
               :title="$t('download')"
-              @click="download(file)"
+              @click="download(file, 'save')"
             >
               <ArrowDownTrayIcon class="h-5 w-5" />
             </button>
@@ -141,10 +157,17 @@ import {
   type TaildropReceivingFile,
   type TailscaleEndpointStatus,
 } from '@/gen/daemon/started_service_pb'
+import { showConfirmDialog } from '@/helper/confirm-dialog'
 import { showNotification } from '@/helper/notification'
 import { getRequestErrorMessage } from '@/helper/request-error'
 import { fromNow, prettyBytesHelper } from '@/helper/utils'
-import { ArrowDownTrayIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import {
+  ArrowDownTrayIcon,
+  ArrowTopRightOnSquareIcon,
+  ShareIcon,
+  TrashIcon,
+  XMarkIcon,
+} from '@heroicons/vue/24/outline'
 import { useNow } from '@vueuse/core'
 import { computed, defineComponent, h, onBeforeUnmount, ref, watch, type PropType } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -282,14 +305,26 @@ onBeforeUnmount(() => {
 const reportError = (error: unknown) =>
   showNotification({ content: getRequestErrorMessage(error), type: 'alert-error' })
 
-const deleteFile = (name: string) => {
+const deleteFile = async (name: string, skipConfirm = false) => {
+  if (!skipConfirm) {
+    const { confirmed } = await showConfirmDialog({
+      message: t('taildropDeleteConfirm', { name }),
+      confirmButtonClass: 'btn-error',
+    })
+    if (!confirmed) return
+  }
   getSingboxClient()
     ?.client.deleteTaildropFile({ endpointTag: endpointTag.value, name })
     .catch(reportError)
 }
 
-const deleteAll = () => {
-  for (const file of inboxFiles.value) deleteFile(file.name)
+const deleteAll = async () => {
+  const { confirmed } = await showConfirmDialog({
+    message: t('taildropDeleteAllConfirm'),
+    confirmButtonClass: 'btn-error',
+  })
+  if (!confirmed) return
+  for (const file of inboxFiles.value) void deleteFile(file.name, true)
 }
 
 const cancelReceiving = (file: TaildropReceivingFile) => {
@@ -309,7 +344,39 @@ const BLOB_FLUSH_THRESHOLD = 8 * 1024 * 1024
 const downloads = ref<Record<string, { transferred: number; size: number }>>({})
 const downloadControllers: Record<string, AbortController> = {}
 
-const download = async (file: TaildropFile) => {
+const MEDIA_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'svg',
+  'bmp',
+  'pdf',
+  'mp4',
+  'webm',
+  'mov',
+  'mp3',
+  'wav',
+  'ogg',
+  'm4a',
+  'txt',
+  'log',
+  'json',
+])
+
+const getExtension = (name: string) => {
+  const idx = name.lastIndexOf('.')
+  return idx >= 0 ? name.slice(idx + 1).toLowerCase() : ''
+}
+
+const canOpenMedia = (name: string) => MEDIA_EXTENSIONS.has(getExtension(name))
+
+const canShareFiles = computed(
+  () => typeof navigator !== 'undefined' && typeof navigator.share === 'function',
+)
+
+const download = async (file: TaildropFile, mode: 'save' | 'open' | 'share' = 'save') => {
   const client = getSingboxClient()
   const name = file.name
   if (!client || downloads.value[name]) return
@@ -349,7 +416,20 @@ const download = async (file: TaildropFile) => {
     if (transferred !== size) {
       throw new Error(`incomplete download: ${transferred} of ${size} bytes`)
     }
-    saveBlob(name, content)
+    if (mode === 'open') {
+      const url = URL.createObjectURL(content)
+      window.open(url, '_blank', 'noopener,noreferrer')
+      window.setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME)
+    } else if (mode === 'share' && navigator.share) {
+      const sharedFile = new File([content], name, { type: content.type || undefined })
+      if (!navigator.canShare || navigator.canShare({ files: [sharedFile] })) {
+        await navigator.share({ files: [sharedFile], title: name })
+      } else {
+        saveBlob(name, content)
+      }
+    } else {
+      saveBlob(name, content)
+    }
   } catch (error) {
     if (!controller.signal.aborted) reportError(error)
   } finally {

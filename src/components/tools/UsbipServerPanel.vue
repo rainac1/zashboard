@@ -3,7 +3,7 @@
   <div class="settings-section-label flex items-center justify-between gap-2 normal-case">
     <span class="text-base-content/90 text-sm font-semibold tracking-normal">{{ title }}</span>
     <div
-      v-if="provider.available.value"
+      v-if="!server.readOnly && provider.available.value"
       class="dropdown dropdown-end"
     >
       <button
@@ -41,7 +41,13 @@
               @click="pick(entry)"
             >
               <span class="truncate">{{ entry.label }}</span>
-              <span class="font-mono text-xs opacity-60">{{ entry.vidPid }}</span>
+              <span class="flex shrink-0 items-center gap-1 font-mono text-xs opacity-60">
+                <CheckIcon
+                  v-if="entry.attached"
+                  class="text-success h-3.5 w-3.5"
+                />
+                {{ entry.vidPid }}
+              </span>
             </button>
           </li>
           <li
@@ -75,7 +81,11 @@
     v-if="rows.length === 0"
     class="bg-base-200/40 text-base-content/50 rounded-xl p-6 text-center text-sm"
   >
-    {{ provider.available.value ? $t('usbipPickDeviceHint') : $t('usbipNoDevicesShared') }}
+    {{
+      !server.readOnly && provider.available.value
+        ? $t('usbipPickDeviceHint')
+        : $t('usbipNoDevicesShared')
+    }}
   </div>
   <div
     v-else
@@ -240,16 +250,10 @@
             mono
           />
           <DataLine
-            v-for="(iface, index) in detail.descriptor.interfaces"
-            :key="index"
-            :label="$t('usbipInterfaceN', { n: index + 1 })"
-            :value="
-              usbClassTriplet(
-                iface.interfaceClass,
-                iface.interfaceSubClass,
-                iface.interfaceProtocol,
-              )
-            "
+            v-for="item in detailInterfaces"
+            :key="item.key"
+            :label="$t('usbipInterfaceN', { n: item.index + 1 })"
+            :value="item.value"
             mono
           />
         </div>
@@ -278,6 +282,7 @@ import { getRequestErrorMessage } from '@/helper/request-error'
 import { bcdToVersion, usbClassTriplet, usbSpeedLabel } from '@/helper/usbInfo'
 import { formatVidPid } from '@/helper/webusb'
 import {
+  CheckIcon,
   ChevronRightIcon,
   ExclamationTriangleIcon,
   PlusIcon,
@@ -360,14 +365,15 @@ const dotClass = (tone: Tone | undefined): string => {
 }
 
 const rows = computed<DeviceRow[]>(() => {
+  const providedDevices = props.server.readOnly ? [] : provider.devices.value
   const providedByBusId = new Map<string, ProvidedDevice>()
-  for (const device of provider.devices.value) {
+  for (const device of providedDevices) {
     if (device.state === 'ready' && device.busId) {
       providedByBusId.set(device.busId, device)
     }
   }
   const matched = new Set<string>()
-  const detachedBusIds = new Set(provider.detachedBusIds.value)
+  const detachedBusIds = new Set(props.server.readOnly ? [] : provider.detachedBusIds.value)
 
   const result: DeviceRow[] = []
   for (const device of props.server.devices) {
@@ -393,7 +399,7 @@ const rows = computed<DeviceRow[]>(() => {
     })
   }
 
-  for (const device of provider.devices.value) {
+  for (const device of providedDevices) {
     if (matched.has(device.deviceId)) {
       continue
     }
@@ -456,6 +462,21 @@ const openDetail = (row: DeviceRow) => {
   detailKey.value = row.key
   detailOpen.value = true
 }
+
+const detailInterfaces = computed(() => {
+  const list = detail.value?.descriptor?.interfaces ?? []
+  const seen = new Map<string, number>()
+  return list.map((iface, index) => {
+    const value = usbClassTriplet(
+      iface.interfaceClass,
+      iface.interfaceSubClass,
+      iface.interfaceProtocol,
+    )
+    const occurrence = seen.get(value) ?? 0
+    seen.set(value, occurrence + 1)
+    return { key: `${value}:${occurrence}`, index, value }
+  })
+})
 
 const speedLabel = computed(() =>
   detail.value?.descriptor ? usbSpeedLabel(detail.value.descriptor.speed) : undefined,
