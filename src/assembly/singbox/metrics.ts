@@ -21,7 +21,7 @@ const closeSharedStatusStream = () => {
 const ensureSharedStatusStream = () => {
   if (statusHandle) return
 
-  statusHandle = subscribeStream<Status>(
+  statusHandle = subscribeStream(
     'status',
     (status) => {
       retryProbeIfNeeded()

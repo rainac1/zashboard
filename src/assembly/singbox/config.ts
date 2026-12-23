@@ -1,5 +1,6 @@
 // sing-box 后端的 config 组装:仅暴露 clash-mode,其余配置项保持默认。
-// 通过 SubscribeClashMode 保持模式与外部客户端实时同步。
+// 通过 SubscribeClashMode(stream ClashMode)保持当前模式实时同步，
+// modeList 仍由 GetClashModeStatus 提供(并在重连恢复时刷新)。
 import { getSingboxClient } from '@/api/singbox/client'
 import type { StreamHandle } from '@/api/singbox/streams'
 import { subscribeStream } from '@/api/singbox/subscriptions'
@@ -19,6 +20,19 @@ const toConfig = (status: ClashModeStatus): Config => ({
   modes: status.modeList,
 })
 
+const refreshModeStatus = async (sessionKey: string) => {
+  const client = getSingboxClient()?.client
+  if (!client || activeBackend.value?.uuid !== sessionKey) return
+  try {
+    const status = await client.getClashModeStatus({})
+    if (activeBackend.value?.uuid === sessionKey) {
+      configs.value = toConfig(status)
+    }
+  } catch {
+    // 订阅流随后仍会重试
+  }
+}
+
 const ensureClashModeStream = () => {
   const backend = activeBackend.value
   if (!backend || backend.type !== 'singbox') {
@@ -27,14 +41,24 @@ const ensureClashModeStream = () => {
   }
   if (clashModeHandle && clashModeKey === backend.uuid) return
   resetConfig()
-  clashModeKey = backend.uuid
-  clashModeHandle = subscribeStream<ClashModeStatus>('clashMode', (status) => {
-    if (activeBackend.value?.uuid !== clashModeKey) {
-      resetConfig()
-      return
-    }
-    configs.value = toConfig(status)
-  })
+  const sessionKey = backend.uuid
+  clashModeKey = sessionKey
+  clashModeHandle = subscribeStream(
+    'clashMode',
+    (msg) => {
+      if (activeBackend.value?.uuid !== sessionKey) {
+        resetConfig()
+        return
+      }
+      configs.value = {
+        ...configs.value,
+        mode: msg.mode,
+      }
+    },
+    () => {
+      void refreshModeStatus(sessionKey)
+    },
+  )
 }
 
 export const resetConfig = () => {

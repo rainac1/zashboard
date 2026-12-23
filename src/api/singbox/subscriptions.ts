@@ -3,20 +3,32 @@
 // 订阅走 WebSocket 承载(见 serverStream.ts),不占用浏览器对单 host 的
 // HTTP/1.1 并发连接配额,因此每个 tab 直接各自起流即可,无需跨 tab 共享。
 // 每次订阅都新开一条流,天然拿到服务端下发的全量初始快照。
-import { StartedService } from '@/gen/daemon/started_service_pb'
+import {
+  StartedService,
+  type ClashMode,
+  type ConnectionEvents,
+  type Groups,
+  type Log,
+  type OutboundList,
+  type ServiceStatus,
+  type Status,
+} from '@/gen/daemon/started_service_pb'
 import { ConnectError } from '@connectrpc/connect'
 import { reactive } from 'vue'
 import { serverStream } from './serverStream'
 import { runStream, type StreamHandle } from './streams'
 
-export type SubscriptionId =
-  | 'logs'
-  | 'connections'
-  | 'status'
-  | 'groups'
-  | 'outbounds'
-  | 'clashMode'
-  | 'serviceStatus'
+export interface SubscriptionPayloadMap {
+  logs: Log
+  connections: ConnectionEvents
+  status: Status
+  groups: Groups
+  outbounds: OutboundList
+  clashMode: ClashMode
+  serviceStatus: ServiceStatus
+}
+
+export type SubscriptionId = keyof SubscriptionPayloadMap
 
 export interface StreamOutage {
   id: SubscriptionId
@@ -93,9 +105,9 @@ const factories: Record<SubscriptionId, (signal: AbortSignal) => AsyncIterable<u
   serviceStatus: (signal) => serverStream(method.subscribeServiceStatus, {}, signal),
 }
 
-export const subscribeStream = <T>(
-  id: SubscriptionId,
-  onMessage: (msg: T) => void,
+export const subscribeStream = <K extends SubscriptionId>(
+  id: K,
+  onMessage: (msg: SubscriptionPayloadMap[K]) => void,
   onRecover?: () => void,
 ): StreamHandle => {
   let active = true
@@ -109,7 +121,7 @@ export const subscribeStream = <T>(
         onRecover?.()
       }
       clearOutage(id)
-      onMessage(msg as T)
+      onMessage(msg as SubscriptionPayloadMap[K])
     },
     {
       onError: (err, terminal) => {

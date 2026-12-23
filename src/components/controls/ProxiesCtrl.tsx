@@ -86,7 +86,11 @@ export default defineComponent({
 
     const defaultModes = ['direct', 'rule', 'global']
     const modeList = computed(() => {
-      return configs.value?.['mode-list'] || configs.value?.['modes'] || defaultModes
+      const primary = configs.value?.['mode-list']
+      if (primary?.length) return primary
+      const secondary = configs.value?.['modes']
+      if (secondary?.length) return secondary
+      return defaultModes
     })
     const needTranslateModes = computed(() => {
       return every(modeList.value, (mode) => defaultModes.includes(mode.toLowerCase()))

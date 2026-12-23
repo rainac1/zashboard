@@ -65,7 +65,7 @@ export const startSingboxServiceStatus = () => {
   if (activeBackend.value?.type !== 'singbox') return
 
   const sessionUuid = activeBackend.value.uuid
-  serviceStatusHandle = subscribeStream<ServiceStatus>('serviceStatus', (status) => {
+  serviceStatusHandle = subscribeStream('serviceStatus', (status) => {
     if (activeBackend.value?.uuid !== sessionUuid) return
     const prev = singboxServiceStatus.value?.status
     singboxServiceStatus.value = status

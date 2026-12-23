@@ -174,7 +174,7 @@ export const subscribeConnections = (): Stream<ConnectionsPayload> => {
     pendingReset = false
   })
 
-  const handle = subscribeStream<ConnectionEvents>('connections', (msg) => {
+  const handle = subscribeStream('connections', (msg) => {
     batcher.push(msg)
   })
 

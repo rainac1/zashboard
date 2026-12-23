@@ -5,7 +5,7 @@
 import { getSingboxClient } from '@/api/singbox/client'
 import type { StreamHandle } from '@/api/singbox/streams'
 import { subscribeStream } from '@/api/singbox/subscriptions'
-import type { Group, GroupItem, Groups, OutboundList } from '@/gen/daemon/started_service_pb'
+import type { Group, GroupItem } from '@/gen/daemon/started_service_pb'
 import { iconReflectList, speedtestTimeout } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
 import type { Proxy } from '@/types'
@@ -252,7 +252,7 @@ const ensureSession = () => {
     activeBackend.value?.type === 'singbox' && activeBackend.value.uuid === sessionKey
 
   handles = [
-    subscribeStream<Groups>('groups', (msg) => {
+    subscribeStream('groups', (msg) => {
       if (!alive()) {
         stop()
         return
@@ -276,7 +276,7 @@ const ensureSession = () => {
       // 这里按各次测速的目标指纹结算，别让无关推送把等待提前唤醒。
       settleURLTestWaiters()
     }),
-    subscribeStream<OutboundList>('outbounds', (msg) => {
+    subscribeStream('outbounds', (msg) => {
       if (!alive()) {
         stop()
         return

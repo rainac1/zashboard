@@ -77,7 +77,7 @@ export const logsDriver: LogsDriver = {
       if (batch.length) onBatch(batch)
     })
 
-    const handle = subscribeStream<PbLog>('logs', (msg) => {
+    const handle = subscribeStream('logs', (msg) => {
       batcher.push(msg)
     })
 
